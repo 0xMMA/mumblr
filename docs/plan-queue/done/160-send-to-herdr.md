@@ -53,7 +53,8 @@ button, and the button exists only to save the copy-paste.
   button; with the focus over there it is one key anyway, so that waits until it is missed.
 - A page that stayed full after sending went along with the next message, several times on the first day.
   It is cleared now, unless something was added while the text was on its way.
-- The check by hand on Windows is open: a real herdr there, and a machine over SSH.
+- In use on Windows since beta.2, into Claude Code on a machine over SSH, several lines, unsent. Not tried:
+  a pane on the Windows computer itself, and which window comes up with several terminals open.
 - The open question of the first version - a CLI on the client does not reach a herdr on a server - was
   answered by herdr itself: with the servers saved as machines, `--machine <id>` does.
 - The confirmation that named the pane is gone. It guarded against the wrong pane; the footer now says
