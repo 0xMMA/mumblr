@@ -26,6 +26,8 @@ closed it.
   price. In a small comparison - synthetic voices, German developer talk with English terms - Realtime
   got about 30% fewer words wrong than before and Batch about 15%. A model you typed into the settings file yourself stays; `realtimeModel` and
   `batchModel` under `stt` pick another one. Realtime also takes 100 keyterms instead of 50.
+- **herdr is a keyterm on a fresh install.** An existing settings file keeps its own list; add it under
+  `keyterms` if you say the word.
 - **To herdr.** With [herdr](https://herdr.dev) installed, a button next to **Copy** puts the text into
   the pane you are looking at, on whichever machine it is. During a recording it stops and sends in one
   press. It arrives as a paste; Enter stays yours.
