@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Mumblr.Core.Stt;
 
@@ -20,6 +21,8 @@ public sealed class MumblrConfig
 
     public ClaudeConfig Claude { get; set; } = new();
 
+    public CopyConfig Copy { get; set; } = new();
+
     /// <summary>Keyterms in priority order; the head of the list survives truncation for realtime.</summary>
     public List<string> Keyterms { get; set; } = new()
     {
@@ -31,62 +34,6 @@ public sealed class MumblrConfig
         "Velopack",
     };
 
-    /// <summary>
-    /// Where the command buttons used to live. Null means "nothing here", and the key is left out
-    /// of the file entirely: the prompts are markdown files now, and a dead key in the file the
-    /// Config button opens is an invitation to edit something nothing reads. An existing install's
-    /// entries are read once, moved into files, and then cleared to null.
-    ///
-    /// An empty list is not the same as null. It means someone deliberately has no buttons, and
-    /// nothing seeds the shipped ones back over that.
-    /// </summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public List<PrebuiltCommand>? PrebuiltCommands { get; set; }
-
-    /// <summary>
-    /// What a fresh install gets as prompt files. Speaking a fixed string into a microphone so it
-    /// can be transcribed back into the same fixed string is ceremony, and it adds a round trip
-    /// that can mis-hear it. These skip STT entirely.
-    /// </summary>
-    public static IReadOnlyList<PrebuiltCommand> ShippedPrompts { get; } = new List<PrebuiltCommand>
-    {
-        new PrebuiltCommand
-        {
-            // Label and text are both English: the label is UI, the text an instruction to Claude.
-            // An English instruction over German dictation is exactly how a "fix the grammar"
-            // turns into a translation, so the command says out loud what the header prompt
-            // already demands - the text keeps its language.
-            Label = "Grammar",
-            Text = "Fix grammar, sentence structure and word order. Change nothing about the content. " +
-                   "Keep the language as it is: the text stays in the language it was dictated in, " +
-                   "and a technical term stays in the language it was said in.",
-        },
-        new PrebuiltCommand
-        {
-            // The cautious flavour, on purpose. The dictation is a few minutes of thinking out loud
-            // about a codebase the model shaping it cannot see; a shaping that fills the gaps
-            // invents requirements. So: shape, and turn what is unclear into questions.
-            Label = "Prompt",
-            Text = "Turn this dictation into a prompt for an AI coding agent. This is shaping, not " +
-                   "rewriting: keep the author's words, language and intent, and add nothing the author " +
-                   "did not say - no facts, no requirements, no steps. Remove speech artefacts and " +
-                   "repetition; one idea per sentence; technical terms exactly as said. Order it as: what " +
-                   "is wanted, the context given, the constraints. End with a section titled " +
-                   "'Open questions' that lists every gap and every contradiction as a question the " +
-                   "receiving agent has to ask before acting - answer none of them, resolve none of them " +
-                   "silently. Plain markdown sections, no XML tags.",
-        },
-    };
-
-    /// <summary>
-    /// A copy of <see cref="ShippedPrompts"/> that a caller may edit. The static holds one instance
-    /// of each command for the life of the process - an <c>IReadOnlyList</c> is only read-only in
-    /// its shape, and handing the same objects out would let anyone who edits one rewrite the
-    /// shipped default for everybody, tests included.
-    /// </summary>
-    public static List<PrebuiltCommand> FreshPrompts() =>
-        [.. ShippedPrompts.Select(prompt => new PrebuiltCommand { Label = prompt.Label, Text = prompt.Text })];
-
     /// <summary>Deterministic client-side replacements applied to committed transcript text.</summary>
     public Dictionary<string, string> Dictionary { get; set; } = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -94,14 +41,36 @@ public sealed class MumblrConfig
         ["cloud code"] = "Claude Code",
         ["dotnet"] = ".NET",
     };
+
+    /// <summary>
+    /// Top-level keys this build does not know, kept and written back. A save rewrites the whole
+    /// file, so without this an older or a newer mumblr on the same config would delete the other's
+    /// settings - and the prompts that lived under "prebuiltCommands" before 0.3.
+    /// </summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Unknown { get; set; }
 }
 
-/// <summary>One button in the command panel: a label to click and the command it sends.</summary>
-public sealed class PrebuiltCommand
+public sealed class CopyConfig
 {
-    public string Label { get; set; } = string.Empty;
+    /// <summary>
+    /// What Copy puts in front of the text. Whoever reads the paste - an agent, nearly always -
+    /// cannot see that it was spoken, and takes a misheard word for a decision.
+    /// </summary>
+    public const string DefaultNote =
+        "Dictated and transcribed by speech-to-text: words may be misheard, so read it for what was meant.";
 
-    public string Text { get; set; } = string.Empty;
+    /// <summary>The switch under the Copy button.</summary>
+    public bool SpeechToTextNote { get; set; } = true;
+
+    /// <summary>
+    /// The user's own wording. Left out of the file while unset, so the shipped sentence can change
+    /// without a migration: a default written into every config.json lives on in all of them.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Note { get; set; }
+
+    public string ResolveNote() => string.IsNullOrWhiteSpace(Note) ? DefaultNote : Note.Trim();
 }
 
 public sealed class SttConfig
@@ -112,7 +81,7 @@ public sealed class SttConfig
     /// <summary>Drops filler words and false starts inside the model.</summary>
     public bool NoVerbatim { get; set; } = true;
 
-    /// <summary>Unset means auto-detect. The toolbar picker writes this; "auto" there is unset here.</summary>
+    /// <summary>Unset means any language. The picker writes this; "auto" there is unset here.</summary>
     public string? LanguageCode { get; set; }
 
     /// <summary>

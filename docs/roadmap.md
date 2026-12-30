@@ -1,5 +1,10 @@
 # Roadmap: 0.2.1 to 0.3.0
 
+> **Superseded in part (0.4.0, 2026-12).** The prompt files of step 4 are gone again. The window has
+> one field for commands, and a `/` in it lists the skills and commands Claude Code already has in the
+> user's own `.claude` - the rule against repository-local sources stands. #3 (abort), deferred below,
+> came in with the same rework. See `docs/plan-queue/done/200-one-column-window.md`.
+
 Written 2026-09-17, after hardening. Four steps in order. Each one ships a release.
 
 **Where it stands.** Steps 1 to 3 are released: `v0.2.1`, then `v0.2.2-beta.1` through the new

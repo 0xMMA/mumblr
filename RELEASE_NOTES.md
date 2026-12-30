@@ -1,6 +1,6 @@
 ## mumblr
 
-Think out loud, get a prompt: speech to markdown in the folder you start it from, with edits by voice through your local Claude Code.
+Think out loud, get a prompt: speech to markdown in the folder you start it from, with edits by voice or keyboard through your local Claude Code.
 
 **Portable:** download the `Portable.zip` below, unzip anywhere, put the folder on your `PATH`,
 then run `mumblr .` in the repo you are working in.
@@ -8,17 +8,64 @@ then run `mumblr .` in the repo you are working in.
 **Installer:** the `Setup.exe` below installs per user and puts `mumblr` on your `PATH`, so
 `mumblr .` works from any folder. Open a new terminal afterwards - a `PATH` change does not reach
 one that is already running. In-app updates need a release feed the app can read; see the
-repository if the version button reports that it could not reach one.
+repository if the update check reports that it could not reach one.
 
 The file names carry the version and the channel: `mumblr-0.2.2-win-Setup.exe` is a stable build,
 `mumblr-0.2.2-beta.1-win-beta-Setup.exe` a preview. A preview only ever updates to previews and a
 stable build only to stable ones, so the download you install is the one you stay on.
 
-### Changed in 0.3.3
+### Changed in 0.4.0
 
-- **A picked language no longer stands alone in Realtime.** Picking a language in **LANG** makes it
-  the main one, and the other languages in the list now go along as explicitly allowed. auto is
-  unchanged and still open to every language.
+The window is new. It is narrow now, made to stand beside a terminal, and it opens where you last
+closed it.
+
+- **One field instead of the buttons.** Type what Claude should change and press Enter, or hold the
+  button in the same place and say it. A `/` lists the skills and commands of your own Claude Code,
+  with `/grammar` and `/prompt` on top - those are the two buttons that were there before.
+- **Copy says that the text was spoken.** One line in front tells the reader that it went through
+  speech-to-text and that a word may be misheard. On from the start; the **Dictation note** checkbox
+  under **Copy** switches it off, and `copy.note` in the settings file rewords it. The file itself never gets it.
+- **An edit shows up, offers an undo and leaves.** What Claude changed appears over the text for ten
+  seconds, counted from when you are back at the window. The whole list is under **Edits**, where
+  **Restore** returns your original dictation (it was called Raw).
+- **A running edit can be cancelled.** **Cancel** or Escape stops Claude, leaves the text as it was
+  and puts your words back into the field.
+- **Undo leaves later words alone.** What you dictated after an edit used to disappear with it.
+  A command that failed or changed nothing no longer costs an undo step either.
+- **Words appear where they belong.** What is still being recognised is shown tinted inside the text
+  instead of in a line of its own, and long takes stay in view while they are written.
+- **A failed command comes back into the field,** typed or spoken, to run again or to change.
+- **Long skills work on Windows.** The instruction goes to `claude` over stdin; as an argument it
+  would have hit the length Windows allows a command line.
+- **Gone:** the Prompts, Config, reload and refresh buttons, the state badge and the status bar. The
+  microphone list is up to date whenever you open it, settings and the switch for the hotkeys are in
+  the `...` menu, and a saved settings file is picked up by itself, as before.
+
+Fixed along the way:
+
+- Closing the window during a recording could hang mumblr before the last words were in the file. They
+  are written now; in Batch, mumblr stays in the background for up to a minute until the upload has
+  answered. Closing it while Claude is editing stops the edit and keeps your text.
+- A settings file with a typo in it is left alone until you have fixed it. The next setting you changed
+  used to write the defaults over it, and so did opening it from the window.
+- A setting changed during a recording no longer throws away an edit to the settings file that was
+  waiting for the recording to end.
+- Stopping while a recording was reconnecting after a command could leave the microphone open.
+- A command given right after **Stop** waits for the last words instead of losing them, and what you say
+  while a recording is still being paused for a command is part of the command.
+- A dictation file held by a sync client or a virus scanner no longer locks the window.
+- Ctrl+Z no longer changes the text while it is locked.
+
+**If you wrote prompts of your own:** the files in `%APPDATA%\mumblr\prompts` are not read any more
+and are not touched. Move one to `%USERPROFILE%\.claude\commands` and it is a command under its file
+name - `shorter.md` becomes `/shorter`, here and in Claude Code itself. Coming straight from 0.2, your own
+commands are still in `config.json` under `prebuiltCommands`: save the text of each as such a file.
+
+Also new since 0.3.2:
+
+- **A picked language no longer stands alone in Realtime.** The language you pick is the main one, and
+  the other languages in the list now go along as explicitly allowed. **Any language**, which was called
+  auto, is unchanged and still open to every language.
 - **Spoken commands no longer bill like twenty seconds.** A command clip sent the whole keyterm
   list, and past 100 keyterms ElevenLabs bills every request as at least 20 seconds. Commands now
   send the first 100; your dictation still gets the full list. Nothing changes if you have 100 or

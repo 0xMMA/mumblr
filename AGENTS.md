@@ -46,10 +46,25 @@ tooltips, panel headings, units.
 
 Content the app carries keeps its own language: the keyterm list, a transcript, the dictation
 file - and the summary Claude writes of an edit, which is about that content (#4). It keeps the
-dictation's language wherever it is shown, the status line included; the text mumblr wraps around
-it ("No change made.", "Command failed:") stays English. An instruction is English whoever reads it — a label for the user, a prebuilt command or
-the header prompt for Claude — and an instruction to Claude says that the dictation keeps its
-language, or an English "fix the grammar" comes back as a translation.
+dictation's language wherever it is shown; the text mumblr wraps around it ("Nothing changed.",
+"Command failed:") stays English. An instruction is English whoever reads it — a label for the
+user, a shipped command or the header prompt for Claude, the note Copy puts in front — and an
+instruction to Claude says that the dictation keeps its language, or an English "fix the grammar"
+comes back as a translation.
+
+Wording: sentence case, plain verbs, "undo" and not "revert". The code still says revert.
+
+## The window
+
+Three bands, one column: your voice, the page, Claude. Colour answers one question — who is
+writing — and nothing else gets any: red is the user, blue is Claude, amber needs the user. A command
+being spoken is still the user, so it is red until the button is let go. Focus, selection and a
+finished edit are nobody writing, so they are neutral. Brushes
+and control themes are in `Views/Styles.axaml`; a hex value in `MainWindow.axaml` is a mistake.
+
+It is drawn for 480 px and has to hold at 400. `WindowLayoutTests` checks that nothing is cut off
+or covered, with the real fonts, but not whether it looks right. Look at it: a headless render
+through Skia (`UseSkia()`, `UseHeadlessDrawing = false`, `CaptureRenderedFrame()`) needs no display.
 
 Code, comments, commit messages, task files and repo docs are English. Comments say *why*; delete
 one that only restates the code. Match the density of the file you are editing.
@@ -67,7 +82,7 @@ git tag v0.1.2 && git push origin v0.1.2
 
 That triggers `.github/workflows/release.yml` — test, publish, Velopack pack, upload of the
 portable zip and the installer. The tag is the single source of truth for the assembly version,
-the status bar and the release page, so they cannot disagree.
+the `...` menu and the release page, so they cannot disagree.
 
 - Every workflow needs `fetch-depth: 0`. A shallow checkout has no tags and the build calls itself
   `0.0.0-alpha.0`.
@@ -112,19 +127,29 @@ lines verbatim.
   knows the fingerprint of the text being replaced. Add it in the same commit, compute it with
   `ConfigMigration.Fingerprint`, and pin it in `ConfigMigrationTests` against the literal old text
   in `ShippedDefaults` — a wrong fingerprint fails nothing and migrates nobody.
-- **A shipped prompt lives on even harder: it is a file the user owns.** `PromptSeeding` writes
-  `%APPDATA%\mumblr\prompts\*.md` once and never touches them again, so changing
-  `MumblrConfig.ShippedPrompts` reaches new installs only. The fingerprint migration still matters
-  for the one run that moves an old `config.json` across.
-- **What says "already written" is the `.seeded` marker, never the directory.** Anything can create
-  a directory - a sync client putting one back, a backup, the user - and four separate ways to lose
-  somebody's prompts came out of reading one as proof. The marker is written last, after every
-  entry has a file of its own. Seeding is safe to run again: a file that is already there is kept
-  when it holds exactly what the entry would write, and otherwise the entry goes to the next free
-  name - because "the file exists" is not the same claim as "its contents are ours", and the fifth
-  way to lose a prompt was treating it as one.
-- **What earns the right to drop `prebuiltCommands` is the files, never the marker.** `SeedIfMissing`
-  earns it by putting every entry on disk in the same run. Anywhere else - `MainViewModel` cleaning
-  up a key that outlived a failed save - has to look at the folder: the marker says the files were
-  written once, and a restore can bring it back without them.
+- **`MumblrConfig` keeps keys it does not know** (`Unknown`), because every save rewrites the whole
+  file. A removed setting therefore stays in people's files; give a new one a new name rather than a
+  retired one's.
+- **The prompt goes to `claude` over stdin, never as an argument.** Windows ends a command line at
+  32767 characters and a skill can be longer than that alone.
+- **Skills are read as text and only from the user's own `.claude`.** `--safe-mode` switches skills
+  off together with the hooks that must not touch a dictation, so `/name` cannot be passed through.
+  Never offer a repository's own skills: a cloned repo would run its instructions over the dictation.
+- **The app is culture-invariant.** `CultureInfo("de").EnglishName` is "de" in here and "German" in a
+  console project beside it; that is why `Converters` spells the languages out.
+- **AvaloniaEdit stays at 12.0.0 until somebody has looked at a long take.** Later sources cut the
+  display of a line past a few thousand characters, and a take is one line.
+  `TextEditor.ScrollToVerticalOffset` is an empty body; go through the `ScrollViewer`.
+- **`ScrollToEnd` is remembered as "the end", not as a number.** Avalonia re-applies it whenever the
+  page grows. `FollowWriting` turns it into a number afterwards.
+- **AvaloniaEdit's undo ignores `IsReadOnly`.** Ctrl+Z took words out of a text Claude was working on.
+  `LockUndo` in `MainWindow` closes it; anything else that relies on the lock has to be tried, not assumed.
+- **`Shutdown` blocks the UI thread.** Awaiting anything there that comes back on it is a deadlock, and a
+  fake that finishes synchronously hides that. Wait for a task that uses `ConfigureAwait(false)` instead.
+- **Settings are saved as a change, not as a config** (`SaveSetting`). The file may have moved on while
+  this window was busy, and one that could not be read must not be written at all.
+- **iA Writer Quattro's bold file claims weight 400.** In one font collection with the regular it wins
+  and sets everything in bold; that is why `Assets/Fonts` has two folders.
+- **Test classes that set the API key share a collection** (`ApiKeyCollection`). The environment
+  belongs to the process, and a class cleaning up beside another took its key away mid-test.
 - **Check CLI flags against `claude --help`,** never against memory.

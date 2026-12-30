@@ -10,7 +10,7 @@ public class ClaudeArgsBuilderTests
     [Fact]
     public void Uses_print_mode_with_the_configured_model_and_effort()
     {
-        var args = ClaudeArgsBuilder.Build(new ClaudeConfig(), "letzten Satz loeschen", FilePath).ToList();
+        var args = ClaudeArgsBuilder.Build(new ClaudeConfig(), FilePath).ToList();
 
         args.ShouldContain("--print");
         args[args.IndexOf("--model") + 1].ShouldBe("opus");
@@ -24,7 +24,7 @@ public class ClaudeArgsBuilderTests
         // command to whatever `claude --model ""` happens to do.
         var config = new ClaudeConfig { Model = "  ", Effort = string.Empty };
 
-        var args = ClaudeArgsBuilder.Build(config, "aufraeumen", FilePath).ToList();
+        var args = ClaudeArgsBuilder.Build(config, FilePath).ToList();
 
         args[args.IndexOf("--model") + 1].ShouldBe("opus");
         args[args.IndexOf("--effort") + 1].ShouldBe("high");
@@ -35,7 +35,7 @@ public class ClaudeArgsBuilderTests
     {
         var config = new ClaudeConfig { Model = "sonnet", Effort = "low" };
 
-        var args = ClaudeArgsBuilder.Build(config, "aufraeumen", FilePath).ToList();
+        var args = ClaudeArgsBuilder.Build(config, FilePath).ToList();
 
         args[args.IndexOf("--model") + 1].ShouldBe("sonnet");
         args[args.IndexOf("--effort") + 1].ShouldBe("low");
@@ -47,7 +47,7 @@ public class ClaudeArgsBuilderTests
     {
         // Without this the user's own hooks run over the dictation file: a PostToolUse hook that
         // formats edited files would reformat a paragraph of spoken German.
-        var args = ClaudeArgsBuilder.Build(new ClaudeConfig(), "aufraeumen", FilePath).ToList();
+        var args = ClaudeArgsBuilder.Build(new ClaudeConfig(), FilePath).ToList();
 
         args.ShouldContain("--safe-mode");
     }
@@ -55,7 +55,7 @@ public class ClaudeArgsBuilderTests
     [Fact]
     public void Safe_mode_can_be_turned_off_for_a_setup_that_needs_its_own_tooling()
     {
-        var args = ClaudeArgsBuilder.Build(new ClaudeConfig { SafeMode = false }, "x", FilePath).ToList();
+        var args = ClaudeArgsBuilder.Build(new ClaudeConfig { SafeMode = false }, FilePath).ToList();
 
         args.ShouldNotContain("--safe-mode");
     }
@@ -84,7 +84,7 @@ public class ClaudeArgsBuilderTests
     [Fact]
     public void Requests_structured_json_output_for_the_command_log()
     {
-        var args = ClaudeArgsBuilder.Build(new ClaudeConfig(), "aufraeumen", FilePath).ToList();
+        var args = ClaudeArgsBuilder.Build(new ClaudeConfig(), FilePath).ToList();
 
         args[args.IndexOf("--output-format") + 1].ShouldBe("json");
         args[args.IndexOf("--json-schema") + 1].ShouldContain("summary");
@@ -93,7 +93,7 @@ public class ClaudeArgsBuilderTests
     [Fact]
     public void Limits_the_tools_and_never_prompts()
     {
-        var args = ClaudeArgsBuilder.Build(new ClaudeConfig(), "aufraeumen", FilePath).ToList();
+        var args = ClaudeArgsBuilder.Build(new ClaudeConfig(), FilePath).ToList();
 
         var allowed = args.Skip(args.IndexOf("--allowedTools") + 1).Take(2).ToList();
         allowed.ShouldBe(["Read", "Edit"]);
@@ -108,7 +108,7 @@ public class ClaudeArgsBuilderTests
     {
         var config = new ClaudeConfig { HeaderPrompt = "be a prompt assistant" };
 
-        var args = ClaudeArgsBuilder.Build(config, "aufraeumen", FilePath).ToList();
+        var args = ClaudeArgsBuilder.Build(config, FilePath).ToList();
 
         args[args.IndexOf("--append-system-prompt") + 1].ShouldBe("be a prompt assistant");
     }
@@ -125,7 +125,7 @@ public class ClaudeArgsBuilderTests
     [Fact]
     public void Structured_output_can_be_turned_off()
     {
-        var args = ClaudeArgsBuilder.Build(new ClaudeConfig { UseJsonSchema = false }, "x", FilePath).ToList();
+        var args = ClaudeArgsBuilder.Build(new ClaudeConfig { UseJsonSchema = false }, FilePath).ToList();
 
         args.ShouldNotContain("--json-schema");
         args[args.IndexOf("--output-format") + 1].ShouldBe("json");
@@ -134,14 +134,19 @@ public class ClaudeArgsBuilderTests
     [Fact]
     public void Restricted_is_opt_in()
     {
-        ClaudeArgsBuilder.Build(new ClaudeConfig(), "x", FilePath).ShouldNotContain("--restricted");
-        ClaudeArgsBuilder.Build(new ClaudeConfig { Restricted = true }, "x", FilePath).ShouldContain("--restricted");
+        ClaudeArgsBuilder.Build(new ClaudeConfig(), FilePath).ShouldNotContain("--restricted");
+        ClaudeArgsBuilder.Build(new ClaudeConfig { Restricted = true }, FilePath).ShouldContain("--restricted");
     }
 
     [Fact]
-    public void Rejects_an_empty_command()
+    public void The_prompt_is_not_an_argument()
     {
-        Should.Throw<ArgumentException>(() => ClaudeArgsBuilder.Build(new ClaudeConfig(), "  ", FilePath));
+        // It goes over stdin. A skill is handed over as text and can be longer than the 32767
+        // characters Windows allows a whole command line.
+        var args = ClaudeArgsBuilder.Build(new ClaudeConfig(), FilePath).ToList();
+
+        args[args.IndexOf("--print") + 1].ShouldBe("--model");
+        args.ShouldNotContain(argument => argument.Contains("Command:"));
     }
 
     [Fact]

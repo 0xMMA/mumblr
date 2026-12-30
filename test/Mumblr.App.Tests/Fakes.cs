@@ -5,6 +5,7 @@ using Mumblr.Core.Audio;
 using Mumblr.Core.Commands;
 using Mumblr.Core.Config;
 using Mumblr.Core.Hotkeys;
+using Mumblr.Core.Skills;
 using Mumblr.Core.Stt;
 
 namespace Mumblr.App.Tests;
@@ -39,6 +40,11 @@ public sealed class FakeEditorHost : IEditorHost
         Text = Text.Insert(at, text);
         CaretOffset = at + text.Length;
     }
+
+    /// <summary>The words still being decided on, and where they were drawn.</summary>
+    public (int Offset, string Text) Partial { get; private set; }
+
+    public void ShowPartial(int offset, string text) => Partial = (offset, text);
 
     /// <summary>Stands in for a keystroke: the user editing the buffer, not mumblr writing to it.</summary>
     public void Type(string appended) => Text += appended;
@@ -158,11 +164,16 @@ public sealed class FakeSttEngine : ISttEngine
     /// <summary>Thrown from <see cref="StopAsync"/>, the way a rejected batch request behaves.</summary>
     public Exception? FailureOnStop { get; set; }
 
-    public Task StartAsync(SttSessionOptions options, CancellationToken cancellationToken = default)
+    /// <summary>Held open to reproduce connecting: a websocket takes its time to come up.</summary>
+    public TaskCompletionSource? StartGate { get; set; }
+
+    public async Task StartAsync(SttSessionOptions options, CancellationToken cancellationToken = default)
     {
         Options = options;
+        if (StartGate is not null)
+            await StartGate.Task;
+
         Started = true;
-        return Task.CompletedTask;
     }
 
     public ValueTask PushAudioAsync(ReadOnlyMemory<byte> pcm16, CancellationToken cancellationToken = default)
@@ -207,9 +218,19 @@ public sealed class FakeSttEngineFactory : ISttEngineFactory
     public string ClipText { get; set; } = "letzten Satz loeschen";
     public Exception? ClipFailure { get; set; }
 
+    /// <summary>Holds the next engine in its connecting phase.</summary>
+    public TaskCompletionSource? NextStart { get; set; }
+
+    /// <summary>Holds a transcription open, for as long as nobody cancels it.</summary>
+    public TaskCompletionSource? ClipGate { get; set; }
+
+    /// <summary>How much of the spoken command arrived.</summary>
+    public int ClipBytes { get; private set; }
+
     public ISttEngine Create(SttMode mode)
     {
-        var engine = new FakeSttEngine { Mode = mode };
+        var engine = new FakeSttEngine { Mode = mode, StartGate = NextStart };
+        NextStart = null;
         Created.Enqueue(engine);
         Last = engine;
         return engine;
@@ -219,25 +240,47 @@ public sealed class FakeSttEngineFactory : ISttEngineFactory
 
     private sealed class FakeClipTranscriber(FakeSttEngineFactory owner) : IClipTranscriber
     {
-        public Task<string> TranscribeAsync(byte[] pcm16, SttSessionOptions options, CancellationToken cancellationToken = default)
+        public async Task<string> TranscribeAsync(byte[] pcm16, SttSessionOptions options, CancellationToken cancellationToken = default)
         {
+            owner.ClipBytes = pcm16.Length;
+
             if (owner.ClipFailure is not null)
                 throw owner.ClipFailure;
 
-            return Task.FromResult(owner.ClipText);
+            if (owner.ClipGate is not null)
+                await owner.ClipGate.Task.WaitAsync(cancellationToken);
+
+            return owner.ClipText;
         }
     }
 }
 
 /// <summary>
 /// Stands in for a FileSystemWatcher. Every view model these tests build has to be given one:
-/// the real watcher would run over the user's own %APPDATA%\mumblr - the developer's prompts,
-/// the developer's home directory - and post events into the dispatcher the tests pump.
+/// the real watcher would run over a real directory and post events into the dispatcher the tests
+/// pump.
 /// </summary>
 public sealed class NoWatcher : IDisposable
 {
     public void Dispose()
     {
+    }
+}
+
+/// <summary>
+/// The shipped two and whatever a test adds. Every view model gets one: the real catalog reads the
+/// developer's own ~/.claude, and a test that passes because of a skill installed there is not one.
+/// </summary>
+public sealed class FakeSkills : ISkillCatalog
+{
+    public List<SlashCommand> Commands { get; } = [.. ShippedCommands.All];
+
+    public int Reads { get; private set; }
+
+    public IReadOnlyList<SlashCommand> List()
+    {
+        Reads++;
+        return [.. Commands];
     }
 }
 
@@ -287,16 +330,20 @@ public sealed class FakeClaudeRunner : IClaudeCommandRunner
     /// <summary>For holding a command open while something else is attempted against the UI.</summary>
     public Func<string, string, Task<CommandResult>>? AsyncBehaviour { get; set; }
 
+    /// <summary>Called inside the cancel, where the real one kills the process.</summary>
+    public Action? OnCancelled { get; set; }
+
     /// <summary>What the fake writes into the file, standing in for Claude's edit.</summary>
     public string? FileContentAfterRun { get; set; }
 
     public async Task<CommandResult> RunAsync(string commandText, string absoluteFilePath, CancellationToken cancellationToken = default)
     {
         Calls.Add((commandText, absoluteFilePath));
+        cancellationToken.Register(() => OnCancelled?.Invoke());
 
         if (AsyncBehaviour is not null)
         {
-            var held = await AsyncBehaviour(commandText, absoluteFilePath);
+            var held = await AsyncBehaviour(commandText, absoluteFilePath).WaitAsync(cancellationToken);
             if (FileContentAfterRun is not null)
                 File.WriteAllText(absoluteFilePath, FileContentAfterRun);
 
@@ -323,6 +370,16 @@ public sealed class FakeAttention : Mumblr.App.Attention.IAttentionService
     }
 
     public void End() => Wanted = false;
+}
+
+/// <summary>
+/// The API key comes from the environment, which the whole process shares. Classes that set it run
+/// one after the other: side by side, one's clean-up took the key from the other mid-test.
+/// </summary>
+[CollectionDefinition(Name)]
+public sealed class ApiKeyCollection
+{
+    public const string Name = "API key";
 }
 
 /// <summary>Deletes a test directory that may hold read-only files - Windows refuses those otherwise.</summary>

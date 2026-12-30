@@ -40,7 +40,7 @@ public sealed class ConfigMigrationTests : IDisposable
     [InlineData("""{"claude":{"timeoutSeconds":null,"safeMode":null,"restricted":null,"useJsonSchema":null}}""")]
     public void A_hand_edited_null_means_the_default_and_keeps_every_other_setting(string json)
     {
-        // The Config button invites hand editing, and "x": null is what an editor leaves behind.
+        // "Settings file" in the menu invites hand editing, and "x": null is what an editor leaves behind.
         // Losing that one key to a default is fine; losing the file is not.
         var config = Load(json.Insert(1, "\"microphoneDeviceId\":\"dev-1\","));
 
@@ -62,14 +62,6 @@ public sealed class ConfigMigrationTests : IDisposable
         var config = Load("""{"dictionary":{"clod code":null,"dotnet":".NET"}}""");
 
         new TextPostProcessor(config.Dictionary).Apply("clod code and dotnet").ShouldBe("clod code and .NET");
-    }
-
-    [Fact]
-    public void A_null_entry_in_the_command_list_is_dropped()
-    {
-        var config = Load("""{"prebuiltCommands":[null,{"label":"Shorter","text":"Halve it."}]}""");
-
-        config.PrebuiltCommands!.Select(command => command.Label).ShouldBe(["Shorter"]);
     }
 
     [Fact]
@@ -117,40 +109,20 @@ public sealed class ConfigMigrationTests : IDisposable
         config.Claude.HeaderPrompt.ShouldBe("Be terse. Edit only the file named.");
     }
 
-    [Theory]
-    [InlineData("Grammatik")]
-    [InlineData("Grammar")]
-    public void The_German_grammar_command_becomes_the_current_shipped_list(string label)
-    {
-        var text = System.Text.Json.JsonSerializer.Serialize(ShippedDefaults.Grammar014Text);
-        var config = Load("{\"prebuiltCommands\":[{\"label\":\"" + label + "\",\"text\":" + text + "}]}");
-
-        var shipped = MumblrConfig.ShippedPrompts;
-        config.PrebuiltCommands!.Select(command => (command.Label, command.Text))
-            .ShouldBe(shipped.Select(command => (command.Label, command.Text)));
-    }
-
     [Fact]
-    public void A_list_holding_only_the_current_grammar_text_gains_the_prompt_button()
+    public void A_key_this_build_does_not_know_survives_a_save()
     {
-        // What 0.2.0 wrote before the Prompt button existed - derived from the current Grammar
-        // text, so this pins the rule rather than the historic wording.
-        var grammar = MumblrConfig.ShippedPrompts.Single(command => command.Label == "Grammar");
-        var text = System.Text.Json.JsonSerializer.Serialize(grammar.Text);
-        var config = Load("{\"prebuiltCommands\":[{\"label\":\"Grammar\",\"text\":" + text + "}]}");
+        // The commands of an older config, a key a newer build wrote, a typo the user is about to
+        // fix: a microphone pick rewrites the whole file and has no business deleting any of them.
+        var config = Load("""{"prebuiltCommands":[{"label":"Shorter","text":"Halve it."}],"fromTheFuture":{"a":1}}""");
+        config.MicrophoneDeviceId = "2";
 
-        config.PrebuiltCommands!.Select(command => command.Label).ShouldBe(["Grammar", "Prompt"]);
-    }
+        new ConfigStore(path).Save(config);
 
-    [Fact]
-    public void A_command_list_the_user_extended_is_left_alone()
-    {
-        var text = System.Text.Json.JsonSerializer.Serialize(ShippedDefaults.Grammar014Text);
-        var config = Load("{\"prebuiltCommands\":[{\"label\":\"Grammar\",\"text\":" + text +
-            "},{\"label\":\"Shorter\",\"text\":\"Kürze das auf die Hälfte.\"}]}");
-
-        config.PrebuiltCommands!.Count.ShouldBe(2);
-        config.PrebuiltCommands![0].Text.ShouldBe(ShippedDefaults.Grammar014Text);
+        var written = File.ReadAllText(path);
+        written.ShouldContain("Halve it.");
+        written.ShouldContain("fromTheFuture");
+        written.ShouldContain("\"microphoneDeviceId\": \"2\"");
     }
 
     [Fact]
@@ -174,15 +146,6 @@ public sealed class ConfigMigrationTests : IDisposable
     [InlineData("6180570108ed9c1bf31c20aa3c59631ac91f1f56727cdbdcbbddbc95cc2e3183", ShippedDefaults.Header031)]
     public void Every_legacy_header_fingerprint_matches_the_text_it_stands_for(string fingerprint, string text) =>
         ConfigMigration.Fingerprint(text).ShouldBe(fingerprint);
-
-    [Theory]
-    [InlineData("0d45fee38f31d3ec6abdb4752c41f85b65fef4aea1e04b63305f171edd10bbb7", ShippedDefaults.Grammar013PreLabel, ShippedDefaults.Grammar013PreText)]
-    [InlineData("dc020f150a7e5b707451dbfbe03fee372ebcb7c4da450f9624523feb8ad7c3fd", ShippedDefaults.Grammar013Label, ShippedDefaults.Grammar013Text)]
-    [InlineData("14d753baf07a808a40b0b2ae5f339298e137d882389cde231a601c5f39a04740", ShippedDefaults.Grammar014Label, ShippedDefaults.Grammar014Text)]
-    [InlineData("4537c9610250d9716a116db5363c505115170ff399cd7cd5e1f0081503402be4", ShippedDefaults.GrammarEnglishFirstLabel, ShippedDefaults.GrammarEnglishFirstText)]
-    [InlineData("76fcd2710e6754d122e58c31f3929d65a79a81a490c255e21231dee23018f26b", ShippedDefaults.GrammarEnglishAloneLabel, ShippedDefaults.GrammarEnglishAloneText)]
-    public void Every_legacy_command_fingerprint_matches_the_text_it_stands_for(string fingerprint, string label, string text) =>
-        ConfigMigration.Fingerprint([new PrebuiltCommand { Label = label, Text = text }]).ShouldBe(fingerprint);
 
     /// <summary>Layout only, so the indentation of a raw string literal cannot change a fingerprint.</summary>
     [Fact]

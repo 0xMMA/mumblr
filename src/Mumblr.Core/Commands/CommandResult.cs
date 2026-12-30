@@ -7,6 +7,12 @@ public enum CommandStatus
     Running,
     Succeeded,
     Failed,
+
+    /// <summary>Claude answered and left the file as it was: a question, or nothing to do.</summary>
+    Unchanged,
+
+    /// <summary>The user called it off.</summary>
+    Cancelled,
     Reverted,
 }
 

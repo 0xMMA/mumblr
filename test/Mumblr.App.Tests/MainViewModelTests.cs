@@ -6,12 +6,13 @@ using Mumblr.App.ViewModels;
 using Mumblr.Core.Commands;
 using Mumblr.Core.Config;
 using Mumblr.Core.Hotkeys;
-using Mumblr.Core.Prompts;
+using Mumblr.Core.Skills;
 using Mumblr.Core.State;
 using Mumblr.Core.Stt;
 
 namespace Mumblr.App.Tests;
 
+[Collection(ApiKeyCollection.Name)]
 public sealed class MainViewModelTests : IDisposable
 {
     private readonly string workspace = Path.Combine(Path.GetTempPath(), $"mumblr-{Guid.NewGuid():N}");
@@ -63,24 +64,27 @@ public sealed class MainViewModelTests : IDisposable
         other.Save(theirs);
     }
 
-    private string PromptDirectory => Path.Combine(workspace, "prompts");
+    private readonly FakeSkills skills = new();
 
-    /// <summary>Every watcher the view model asked for, so re-arming can be asserted.</summary>
-    private readonly List<string> watched = [];
+    /// <summary>The window is named after the folder it dictates into.</summary>
+    private string Title => $"{Path.GetFileName(workspace)} - mumblr";
+
+    /// <summary>What the command field does: some words, then Enter.</summary>
+    private async Task TypeCommandAsync(string command = "mach das kürzer")
+    {
+        viewModel!.Composer.Text = command;
+        await viewModel.Composer.SubmitCommand.ExecuteAsync(null);
+    }
 
     private MainViewModel CreateViewModel()
     {
         // No real FileSystemWatcher: it would post events into the dispatcher these tests pump,
-        // from a thread-pool thread, on timing the test does not control. What the watchers feed is
-        // driven directly through OnConfigFileChanged and OnPromptsChanged instead.
+        // from a thread-pool thread, on timing the test does not control. What the watcher feeds is
+        // driven directly through OnConfigFileChanged instead.
         viewModel = new MainViewModel(
             workspace, editor, configStore, devices, capture, hotkeys, claude, engines, updates, attention,
-            prompts: new PromptLibrary(PromptDirectory),
-            fileWatcherFactory: (directory, filter, _) =>
-            {
-                watched.Add($"{directory}|{filter}");
-                return new NoWatcher();
-            });
+            skills,
+            fileWatcherFactory: (_, _, _) => new NoWatcher());
         viewModel.Initialize();
         return viewModel;
     }
@@ -186,7 +190,6 @@ public sealed class MainViewModelTests : IDisposable
         configStore.Save(config);
 
         var viewModel = CreateViewModel();
-        viewModel.ReloadConfigCommand.Execute(null);
 
         await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
         engines.Last!.Commit("dann macht clod code das");
@@ -196,16 +199,24 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task Partials_only_reach_the_preview_line()
+    public async Task Partials_are_shown_where_they_will_land_and_stay_out_of_the_text()
     {
         var viewModel = CreateViewModel();
+        editor.Text = "Anfang Ende";
+        editor.CaretOffset = 6; // right after "Anfang"
 
         await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
         engines.Last!.Partial("halb fertig");
         await PumpAsync();
 
-        viewModel.PreviewText.ShouldBe("halb fertig");
-        editor.Text.ShouldBeEmpty();
+        editor.Partial.ShouldBe((6, " halb fertig"));
+        editor.Text.ShouldBe("Anfang Ende");
+
+        engines.Last.Commit("Mitte");
+        await PumpAsync();
+
+        editor.Partial.Text.ShouldBeEmpty();
+        editor.Text.ShouldBe("Anfang Mitte Ende");
     }
 
     [AvaloniaFact]
@@ -259,7 +270,7 @@ public sealed class MainViewModelTests : IDisposable
 
         await viewModel.CopyCommand.ExecuteAsync(null);
 
-        editor.Clipboard.ShouldBe(editor.Text);
+        editor.Clipboard!.ShouldEndWith("Satz 0 Satz 1 Satz 2");
     }
 
     [AvaloniaFact]
@@ -342,7 +353,7 @@ public sealed class MainViewModelTests : IDisposable
         var stopping = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
         hotkeys.PressCommandKey();
         await PumpAsync();
-        viewModel.IsCommanding.ShouldBeTrue();
+        viewModel.IsSpeakingCommand.ShouldBeTrue();
 
         pause.SetResult();
         await stopping;
@@ -358,13 +369,13 @@ public sealed class MainViewModelTests : IDisposable
         viewModel.IsRecording.ShouldBeFalse();
         engines.Created.Count.ShouldBe(1);
         attention.Wanted.ShouldBeFalse();
-        viewModel.WindowTitle.ShouldBe("mumblr");
+        viewModel.WindowTitle.ShouldBe(Title);
     }
 
     [AvaloniaFact]
-    public async Task A_prebuilt_command_started_inside_the_stop_window_ends_the_take_too()
+    public async Task A_typed_command_started_inside_the_stop_window_ends_the_take_too()
     {
-        // The everyday shape of the same bug: stop, then reach for Grammar before the backend has
+        // The everyday shape of the same bug: stop, then reach for the command field before the backend has
         // let go.
         var viewModel = CreateViewModel();
         editor.Text = "Erster Satz. Zweiter Satz.";
@@ -375,7 +386,7 @@ public sealed class MainViewModelTests : IDisposable
         engines.Last!.StopGate = pause;
 
         var stopping = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
-        var grammar = viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        var grammar = TypeCommandAsync();
         await PumpAsync();
 
         pause.SetResult();
@@ -446,7 +457,10 @@ public sealed class MainViewModelTests : IDisposable
         viewModel.IsCommanding.ShouldBeFalse();
         viewModel.CommandLog[0].Status.ShouldBe(CommandStatus.Failed);
         claude.Calls.ShouldBeEmpty();
-        viewModel.IsWarning.ShouldBeTrue();
+        // Said where the user was looking, and left there.
+        viewModel.IsEditCardOpen.ShouldBeTrue();
+        viewModel.IsEditCardExpiring.ShouldBeFalse();
+        viewModel.CurrentEdit!.Headline.ShouldContain("no key");
     }
 
     [AvaloniaFact]
@@ -472,7 +486,7 @@ public sealed class MainViewModelTests : IDisposable
         hotkeys.Trigger(HotkeyAction.Copy);
         await PumpAsync();
 
-        editor.Clipboard.ShouldBe("Zwischenstand");
+        editor.Clipboard!.ShouldEndWith("Zwischenstand");
     }
 
     [AvaloniaFact]
@@ -528,7 +542,7 @@ public sealed class MainViewModelTests : IDisposable
         await PumpAsync();
 
         viewModel.IsWarning.ShouldBeFalse();
-        viewModel.StatusMessage.ShouldBe("Stopped.");
+        viewModel.StatusMessage.ShouldBeEmpty();
     }
 
     [AvaloniaFact]
@@ -556,32 +570,31 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task A_prebuilt_command_runs_without_the_microphone()
+    public async Task A_typed_command_runs_without_the_microphone()
     {
         var viewModel = CreateViewModel();
         editor.Text = "erster satz zweiter satz";
         claude.FileContentAfterRun = "Erster Satz. Zweiter Satz.";
 
-        var prebuilt = viewModel.PrebuiltCommands[0];
-        await viewModel.RunPrebuiltCommand.ExecuteAsync(prebuilt);
+        await TypeCommandAsync("mach Sätze daraus");
         await PumpAsync();
 
-        claude.Calls.Single().Command.ShouldBe(prebuilt.Text);
+        claude.Calls.Single().Command.ShouldBe("mach Sätze daraus");
         editor.Text.ShouldBe("Erster Satz. Zweiter Satz.");
-        viewModel.CommandLog[0].Source.ShouldBe(prebuilt.Label);
+        viewModel.CommandLog[0].CommandText.ShouldBe("mach Sätze daraus");
         viewModel.CommandLog[0].Status.ShouldBe(CommandStatus.Succeeded);
         viewModel.IsCommanding.ShouldBeFalse();
         viewModel.IsRecording.ShouldBeFalse();
     }
 
     [AvaloniaFact]
-    public async Task A_prebuilt_command_pauses_and_resumes_a_recording()
+    public async Task A_typed_command_pauses_and_resumes_a_recording()
     {
         var viewModel = CreateViewModel();
         await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
         var firstEngine = engines.Last!;
 
-        await viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        await TypeCommandAsync();
         await PumpAsync();
 
         firstEngine.Stopped.ShouldBeTrue();
@@ -590,13 +603,13 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task A_prebuilt_command_can_be_reverted_like_a_spoken_one()
+    public async Task A_typed_command_can_be_reverted_like_a_spoken_one()
     {
         var viewModel = CreateViewModel();
         editor.Text = "Original.";
         claude.FileContentAfterRun = "Umgeschrieben.";
 
-        await viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        await TypeCommandAsync();
         await PumpAsync();
         editor.Text.ShouldBe("Umgeschrieben.");
 
@@ -607,42 +620,20 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task A_prebuilt_command_is_refused_while_another_command_runs()
+    public async Task A_typed_command_is_refused_while_another_command_runs()
     {
         var viewModel = CreateViewModel();
         hotkeys.PressCommandKey();
         await PumpAsync();
 
-        // The hold is still down, so the session is Commanding and the buttons must not fire.
-        await viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        // The hold is still down, so the session is Commanding and Enter must not start another.
+        await TypeCommandAsync();
         await PumpAsync();
 
         viewModel.CommandLog.Count.ShouldBe(1);
         claude.Calls.ShouldBeEmpty();
-    }
-
-    [AvaloniaFact]
-    public void Prebuilt_commands_come_from_the_config()
-    {
-        var viewModel = CreateViewModel();
-
-        viewModel.HasPrebuiltCommands.ShouldBeTrue();
-        // Label and text are both English: one is UI, the other an instruction to Claude.
-        viewModel.PrebuiltCommands[0].Label.ShouldBe("Grammar");
-        viewModel.PrebuiltCommands[0].Text.ShouldContain("grammar");
-        viewModel.PrebuiltCommands[1].Label.ShouldBe("Prompt");
-    }
-
-    [AvaloniaFact]
-    public void The_status_bar_reports_the_key_the_device_and_the_build()
-    {
-        var viewModel = CreateViewModel();
-
-        viewModel.HasApiKey.ShouldBeTrue();
-        viewModel.ApiStatusText.ShouldBe("API key");
-        viewModel.MicrophoneLabel.ShouldBe("Yeti");
-        viewModel.SttStatusText.ShouldBe("Realtime - idle");
-        viewModel.VersionButtonText.ShouldStartWith("v");
+        // Refused is not taken: retyping it is not the user's job.
+        viewModel.Composer.Text.ShouldBe("mach das kürzer");
     }
 
     [AvaloniaFact]
@@ -653,9 +644,8 @@ public sealed class MainViewModelTests : IDisposable
 
         var viewModel = CreateViewModel();
 
-        viewModel.HasApiKey.ShouldBeFalse();
-        viewModel.ApiStatusText.ShouldBe("no API key");
         viewModel.IsWarning.ShouldBeTrue();
+        viewModel.StatusMessage.ShouldContain(ApiKeyProvider.PrimaryVariable);
     }
 
     [AvaloniaFact]
@@ -683,7 +673,9 @@ public sealed class MainViewModelTests : IDisposable
 
         await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
 
-        viewModel.SttStatusText.ShouldBe("Batch - buffering");
+        viewModel.EngineStatus.ShouldBe("buffering");
+        // An empty page during a take looks broken unless it says when the words come.
+        viewModel.PageHint.ShouldContain("when you stop");
     }
 
     [AvaloniaFact]
@@ -702,7 +694,7 @@ public sealed class MainViewModelTests : IDisposable
     [AvaloniaFact]
     public async Task Copying_mid_recording_does_not_erase_the_failure()
     {
-        // The bug the review found: Copy, Revert and Reload all call Inform, so IsWarning could
+        // The bug the review found: Copy and Undo both call Inform, so IsWarning could
         // not carry "this recording failed". Ctrl+Alt+C is a documented global hotkey, so the
         // sequence below is an ordinary Tuesday, not a contrivance.
         var viewModel = CreateViewModel();
@@ -736,21 +728,21 @@ public sealed class MainViewModelTests : IDisposable
         await PumpAsync();
 
         viewModel.IsWarning.ShouldBeFalse();
-        viewModel.StatusMessage.ShouldBe("Stopped.");
+        viewModel.StatusMessage.ShouldBeEmpty();
     }
 
     [AvaloniaFact]
-    public async Task A_failing_command_warns_and_survives_the_resume_message()
+    public async Task A_failing_command_is_still_on_show_after_the_recording_resumed()
     {
         var viewModel = CreateViewModel();
         claude.Behaviour = (_, _) => new CommandResult(false, "claude refused", "{}", TimeSpan.FromSeconds(2));
 
         await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
-        await viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        await TypeCommandAsync();
         await PumpAsync();
 
-        viewModel.IsWarning.ShouldBeTrue();
-        viewModel.StatusMessage.ShouldContain("claude refused");
+        viewModel.IsEditCardOpen.ShouldBeTrue();
+        viewModel.CurrentEdit!.Headline.ShouldBe("claude refused. Your text is unchanged.");
         viewModel.IsRecording.ShouldBeTrue();
     }
 
@@ -764,7 +756,7 @@ public sealed class MainViewModelTests : IDisposable
         var pause = new TaskCompletionSource();
         engines.Last!.StopGate = pause;
 
-        var first = viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        var first = TypeCommandAsync();
         viewModel.PressCommandButton();
         await PumpAsync();
 
@@ -793,7 +785,7 @@ public sealed class MainViewModelTests : IDisposable
         editor.Text = "Erster Satz. Zweiter Satz.";
         claude.FileContentAfterRun = "Erster Satz.";
 
-        await viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        await TypeCommandAsync();
         await PumpAsync();
         viewModel.CharacterCount.ShouldBe("Erster Satz.".Length);
 
@@ -808,7 +800,7 @@ public sealed class MainViewModelTests : IDisposable
         var viewModel = CreateViewModel();
         claude.Behaviour = (_, _) => new CommandResult(true, "done", "{}", TimeSpan.FromSeconds(3), "claude-opus-4-6");
 
-        await viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        await TypeCommandAsync();
         await PumpAsync();
 
         viewModel.CommandLog[0].Engine.ShouldBe("claude-opus-4-6 / high effort");
@@ -841,13 +833,13 @@ public sealed class MainViewModelTests : IDisposable
         var pressed = viewModel.UseVersionButtonCommand.ExecuteAsync(null);
         await PumpAsync();
 
-        viewModel.VersionButtonText.ShouldBe("checking...");
+        viewModel.VersionButtonText.ShouldStartWith("Checking for updates");
 
         gate.SetResult();
         await pressed;
         await PumpAsync();
 
-        viewModel.VersionButtonText.ShouldBe($"v{viewModel.Version}");
+        viewModel.VersionButtonText.ShouldBe($"Check for updates (v{viewModel.Version})");
     }
 
     [AvaloniaFact]
@@ -863,14 +855,15 @@ public sealed class MainViewModelTests : IDisposable
         var pressed = viewModel.UseVersionButtonCommand.ExecuteAsync(null);
         await PumpAsync();
 
-        viewModel.VersionButtonText.ShouldBe("downloading 42%");
+        viewModel.VersionButtonText.ShouldBe("Downloading 42%");
+        viewModel.ShowsUpdate.ShouldBeTrue();
 
         gate.SetResult();
         await pressed;
         await PumpAsync();
 
-        viewModel.VersionButtonText.ShouldBe("update to 0.9.9 and restart");
-        viewModel.StatusMessage.ShouldContain("press the button again");
+        viewModel.VersionButtonText.ShouldBe("Update to 0.9.9 and restart");
+        viewModel.StatusMessage.ShouldContain("press \u201CUpdate\u201D");
     }
 
     [AvaloniaFact]
@@ -915,7 +908,7 @@ public sealed class MainViewModelTests : IDisposable
         updates.ApplyAttempts.ShouldBe(1);
         viewModel.IsWarning.ShouldBeTrue();
         viewModel.StatusMessage.ShouldContain("Check for updates again");
-        viewModel.VersionButtonText.ShouldBe($"v{viewModel.Version}");
+        viewModel.VersionButtonText.ShouldBe($"Check for updates (v{viewModel.Version})");
     }
 
     [AvaloniaFact]
@@ -929,7 +922,7 @@ public sealed class MainViewModelTests : IDisposable
         await PumpAsync();
 
         viewModel.HasUpdate.ShouldBeTrue();
-        viewModel.VersionButtonText.ShouldBe("update to 0.9.9 and restart");
+        viewModel.VersionButtonText.ShouldBe("Update to 0.9.9 and restart");
 
         await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
         updates.Applied.ShouldBeTrue();
@@ -994,10 +987,10 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task A_key_up_during_a_prebuilt_command_cannot_end_it()
+    public async Task A_key_up_during_a_typed_command_cannot_end_it()
     {
         // EndCommandAsync used to check only whether *a* command was active, never which one, so
-        // the hold key's release failed a prebuilt command's entry, unlocked the editor and
+        // the hold key's release failed a typed command's entry, unlocked the editor and
         // resumed channel 1 underneath it.
         var viewModel = CreateViewModel();
         editor.Text = "Vorher.";
@@ -1005,7 +998,7 @@ public sealed class MainViewModelTests : IDisposable
         var gate = new TaskCompletionSource<CommandResult>();
         claude.AsyncBehaviour = (_, _) => gate.Task;
 
-        var running = viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        var running = TypeCommandAsync();
         await PumpAsync();
 
         viewModel.ReleaseCommandButton();
@@ -1056,7 +1049,7 @@ public sealed class MainViewModelTests : IDisposable
         var gate = new TaskCompletionSource<CommandResult>();
         claude.AsyncBehaviour = (_, _) => gate.Task;
 
-        var running = viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        var running = TypeCommandAsync();
         await PumpAsync();
 
         await viewModel.CopyCommand.ExecuteAsync(null);
@@ -1095,13 +1088,17 @@ public sealed class MainViewModelTests : IDisposable
         editor.Text = "Unveraendert.";
         claude.Behaviour = (_, _) => new CommandResult(true, "Nothing needed changing.", "{}", TimeSpan.FromSeconds(2));
 
-        await viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        await TypeCommandAsync();
         await PumpAsync();
 
-        viewModel.CommandLog[0].Status.ShouldBe(CommandStatus.Failed);
-        viewModel.CommandLog[0].Response.ShouldStartWith("No change made.");
-        viewModel.IsWarning.ShouldBeTrue();
+        viewModel.CommandLog[0].Status.ShouldBe(CommandStatus.Unchanged);
+        viewModel.CommandLog[0].Headline.ShouldBe("Nothing changed. Nothing needed changing.");
         editor.Text.ShouldBe("Unveraendert.");
+
+        // It is an answer, not a problem - and an undo for it would do nothing when pressed.
+        viewModel.IsWarning.ShouldBeFalse();
+        viewModel.IsEditCardOpen.ShouldBeTrue();
+        viewModel.CanRevert.ShouldBeFalse();
     }
 
     // ---------------------------------------------------------------- hotkey switch
@@ -1158,19 +1155,19 @@ public sealed class MainViewModelTests : IDisposable
 
         hotkeys.Started.ShouldBeNull();
         viewModel.IsRecording.ShouldBeFalse();
-        viewModel.HotkeyHint.ShouldBe("hotkeys off");
+        viewModel.HotkeyMenuText.ShouldBe("Turn global hotkeys on");
+        viewModel.RecordButtonTooltip.ShouldNotContain("Ctrl+Alt+Space");
         // The one place that says what turning them on would give you.
-        viewModel.HotkeySwitchTooltip.ShouldContain("Ctrl+Alt+Space record");
+        viewModel.HotkeySwitchTooltip.ShouldContain("Ctrl+Alt+Space");
     }
 
     [AvaloniaFact]
-    public void Hotkeys_off_shows_in_the_hint_and_survives_a_restart()
+    public void Hotkeys_off_shows_on_the_switch_and_survives_a_restart()
     {
         var first = CreateViewModel();
         first.HotkeysEnabled = false;
 
-        first.HotkeyHint.ShouldBe("hotkeys off");
-        first.HotkeySwitchText.ShouldBe("hotkeys: off");
+        first.HotkeyMenuText.ShouldBe("Turn global hotkeys on");
         hotkeys.Stops.ShouldBe(1);
         configStore.Load().Hotkeys.Enabled.ShouldBeFalse();
 
@@ -1178,7 +1175,7 @@ public sealed class MainViewModelTests : IDisposable
         var second = CreateViewModel();
 
         second.HotkeysEnabled.ShouldBeFalse();
-        second.HotkeyHint.ShouldBe("hotkeys off");
+        second.HotkeyMenuText.ShouldBe("Turn global hotkeys on");
         hotkeys.Started.ShouldBeNull();
         hotkeys.Stops.ShouldBeGreaterThan(1);
     }
@@ -1222,21 +1219,18 @@ public sealed class MainViewModelTests : IDisposable
 
         hotkeys.Stops.ShouldBe(1);
         viewModel.HotkeysEnabled.ShouldBeFalse();
-        viewModel.HotkeyHint.ShouldBe("hotkeys off");
         viewModel.IsWarning.ShouldBeTrue();
     }
 
     [AvaloniaFact]
     public async Task A_hotkey_service_that_refuses_to_start_does_not_advertise_the_chords()
     {
-        // The hint used to name chords that were never registered, and the reason - which arrives
-        // through the dispatcher - was the only sign anything was wrong.
+        // The tooltips used to name chords that were never registered.
         hotkeys.StartRefusal = "The previous hotkey thread did not stop - restart mumblr.";
 
         var viewModel = CreateViewModel();
 
-        viewModel.HotkeyHint.ShouldBe("hotkeys unavailable");
-        viewModel.HotkeyHint.ShouldNotContain("Ctrl+Alt+Space");
+        viewModel.RecordButtonTooltip.ShouldNotContain("Ctrl+Alt+Space");
 
         await PumpAsync();
         viewModel.IsWarning.ShouldBeTrue();
@@ -1253,28 +1247,6 @@ public sealed class MainViewModelTests : IDisposable
 
         viewModel.IsWarning.ShouldBeTrue();
         viewModel.StatusMessage.ShouldContain("restart");
-    }
-
-    [AvaloniaFact]
-    public async Task A_config_reload_is_refused_while_a_command_runs()
-    {
-        // ApplyHotkeys restarts the service, which unhooks the hold key under a running hold.
-        var viewModel = CreateViewModel();
-        var gate = new TaskCompletionSource<CommandResult>();
-        claude.AsyncBehaviour = (_, _) => gate.Task;
-
-        var running = viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
-        await PumpAsync();
-        var startsBefore = hotkeys.Starts;
-
-        viewModel.ReloadConfigCommand.Execute(null);
-
-        viewModel.IsWarning.ShouldBeTrue();
-        hotkeys.Starts.ShouldBe(startsBefore);
-        hotkeys.Stops.ShouldBe(0);
-
-        gate.SetResult(new CommandResult(true, "done", "{}", TimeSpan.FromSeconds(1)));
-        await running;
     }
 
     [AvaloniaFact]
@@ -1301,21 +1273,6 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void A_config_reload_honours_the_switch()
-    {
-        var viewModel = CreateViewModel();
-        var edited = configStore.Load();
-        edited.Hotkeys.Enabled = false;
-        configStore.Save(edited);
-
-        viewModel.ReloadConfigCommand.Execute(null);
-
-        viewModel.HotkeysEnabled.ShouldBeFalse();
-        hotkeys.Started.ShouldBeNull();
-        hotkeys.Stops.ShouldBe(1);
-    }
-
-    [AvaloniaFact]
     public async Task Hotkeys_cannot_be_turned_off_while_a_command_runs()
     {
         // Unhooking mid-hold would swallow the key-up and leave the command running until the
@@ -1324,7 +1281,7 @@ public sealed class MainViewModelTests : IDisposable
         var gate = new TaskCompletionSource<CommandResult>();
         claude.AsyncBehaviour = (_, _) => gate.Task;
 
-        var running = viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        var running = TypeCommandAsync();
         await PumpAsync();
         viewModel.IsCommanding.ShouldBeTrue();
 
@@ -1369,293 +1326,6 @@ public sealed class MainViewModelTests : IDisposable
         editor.Text.ShouldBe("Erster Satz.");
     }
 
-    // ---------------------------------------------------------------- prompts as files
-
-    [AvaloniaFact]
-    public void The_command_buttons_come_from_the_prompt_files()
-    {
-        var viewModel = CreateViewModel();
-
-        viewModel.PrebuiltCommands.Select(c => c.Label).ShouldBe(["Grammar", "Prompt"]);
-        Directory.GetFiles(PromptDirectory, "*.md").Length.ShouldBe(2);
-
-        // One watcher, not one per place that could have armed it.
-        watched.Count(w => w.StartsWith(PromptDirectory, StringComparison.Ordinal)).ShouldBe(1);
-    }
-
-    [AvaloniaFact]
-    public void A_config_that_does_not_parse_is_not_overwritten_by_the_prompt_migration()
-    {
-        // The seeding save would write this session's defaults over the user's file - with their
-        // prompts still inside it - before the warning about the broken config is even drawn.
-        File.WriteAllText(configStore.ConfigPath, "{ this is not json");
-        var before = File.ReadAllText(configStore.ConfigPath);
-
-        var viewModel = CreateViewModel();
-
-        File.ReadAllText(configStore.ConfigPath).ShouldBe(before);
-        Directory.Exists(PromptDirectory).ShouldBeFalse();
-        viewModel.IsWarning.ShouldBeTrue();
-        viewModel.StatusMessage.ShouldContain("could not be read");
-    }
-
-    [AvaloniaFact]
-    public async Task A_half_written_prompt_file_does_not_swallow_the_stop_message()
-    {
-        // The prompt reload runs at the end of every take. Complaining about the same broken file
-        // each time would erase whatever the window was actually saying, forever.
-        var viewModel = CreateViewModel();
-        File.WriteAllText(Path.Combine(PromptDirectory, "notes.md"), "---\nlabel: Notes\n---\n");
-
-        viewModel.OnPromptsChanged();
-        viewModel.StatusMessage.ShouldContain("notes.md");
-
-        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
-        AnotherWindowWrites(c => c.SttMode = SttMode.Batch);
-        viewModel.OnConfigFileChanged();
-        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
-        await PumpAsync();
-
-        viewModel.StatusMessage.ShouldBe("Stopped. The config changed on disk and was reloaded.");
-    }
-
-    [AvaloniaFact]
-    public void An_upgrade_moves_the_prompts_out_of_config_json_and_into_files()
-    {
-        // The whole point of the feature, end to end: a config from the version before, with the
-        // buttons still inside it, and one start.
-        AnotherWindowWrites(c => c.PrebuiltCommands =
-            [new PrebuiltCommand { Label = "Shorter", Text = "Halve the length." }]);
-        File.ReadAllText(configStore.ConfigPath).ShouldContain("prebuiltCommands");
-
-        var viewModel = CreateViewModel();
-
-        viewModel.PrebuiltCommands.Select(c => c.Label).ShouldBe(["Shorter"]);
-        viewModel.PrebuiltCommands[0].Text.ShouldBe("Halve the length.");
-
-        // And the key is gone from the file the Config button opens, rather than sitting there
-        // empty inviting an edit that does nothing.
-        File.ReadAllText(configStore.ConfigPath).ShouldNotContain("prebuiltCommands");
-        new ConfigStore(configStore.ConfigPath).Load().PrebuiltCommands.ShouldBeNull();
-    }
-
-    [AvaloniaFact]
-    public void A_prompt_folder_that_is_simply_there_does_not_stop_the_upgrade()
-    {
-        // A sync client putting one back, a backup, the user. The folder existing used to mean the
-        // migration had run, so an empty one left the prompts in a config nothing reads.
-        Directory.CreateDirectory(PromptDirectory);
-        AnotherWindowWrites(c => c.PrebuiltCommands =
-            [new PrebuiltCommand { Label = "Shorter", Text = "Halve the length." }]);
-
-        var viewModel = CreateViewModel();
-
-        viewModel.PrebuiltCommands.Select(c => c.Label).ShouldBe(["Shorter"]);
-        File.ReadAllText(configStore.ConfigPath).ShouldNotContain("prebuiltCommands");
-    }
-
-    [AvaloniaFact]
-    public void A_prompt_file_without_a_prompt_does_not_warn_over_a_broken_config()
-    {
-        // This fires from a watcher, at any moment. A prompt file with nothing in it is worth less
-        // than the line telling its reader that the next setting they change writes defaults over
-        // their config.
-        var viewModel = CreateViewModel();
-        File.WriteAllText(configStore.ConfigPath, "{ this is not json");
-        viewModel.ReloadConfigCommand.Execute(null);
-        viewModel.StatusMessage.ShouldContain("could not be read");
-
-        File.WriteAllText(Path.Combine(PromptDirectory, "notes.md"), "---\nlabel: Notes\n---\n");
-        viewModel.OnPromptsChanged();
-
-        viewModel.StatusMessage.ShouldContain("could not be read");
-        viewModel.IsWarning.ShouldBeTrue();
-    }
-
-    [AvaloniaFact]
-    public void The_prompts_button_does_not_create_the_folder_over_a_broken_config()
-    {
-        // The folder existing is what says the migration has run. Creating an empty one here would
-        // end it: the entries stay in config.json with nothing left that reads them.
-        File.WriteAllText(configStore.ConfigPath, "{ this is not json");
-        var viewModel = CreateViewModel();
-
-        viewModel.OpenPromptsCommand.Execute(null);
-
-        Directory.Exists(PromptDirectory).ShouldBeFalse();
-        viewModel.StatusMessage.ShouldContain("Fix it, then reload");
-    }
-
-    [AvaloniaFact]
-    public void A_repaired_config_gets_its_prompts_on_the_next_reload()
-    {
-        File.WriteAllText(configStore.ConfigPath, "{ this is not json");
-        var viewModel = CreateViewModel();
-        Directory.Exists(PromptDirectory).ShouldBeFalse();
-        viewModel.PrebuiltCommands.ShouldBeEmpty();
-
-        // Repaired, and the reload button pressed - which is what the warning tells you to do.
-        AnotherWindowWrites(c => c.SttMode = SttMode.Batch);
-        viewModel.ReloadConfigCommand.Execute(null);
-
-        viewModel.PrebuiltCommands.Select(c => c.Label).ShouldBe(["Grammar", "Prompt"]);
-
-        // And the watcher is pointed at the folder again. The one built at startup gave up on a
-        // directory that did not exist, and a FileSystemWatcher never recovers from that.
-        watched.Count(w => w.StartsWith(PromptDirectory, StringComparison.Ordinal)).ShouldBe(2);
-    }
-
-    [AvaloniaFact]
-    public void Fixing_a_prompt_file_does_not_take_down_an_unrelated_warning()
-    {
-        // Taking the prompt warning back means Inform, and Inform clears IsWarning. The broken
-        // config line is the one thing keeping the user from walking into the loss it warns about.
-        Directory.CreateDirectory(PromptDirectory);
-        var broken = Path.Combine(PromptDirectory, "notes.md");
-        File.WriteAllText(broken, "---\nlabel: Notes\n---\n");
-        File.WriteAllText(configStore.ConfigPath, "{ this is not json");
-
-        var viewModel = CreateViewModel();
-        viewModel.StatusMessage.ShouldContain("could not be read");
-
-        File.Delete(broken);
-        viewModel.OnPromptsChanged();
-
-        viewModel.StatusMessage.ShouldContain("could not be read");
-        viewModel.IsWarning.ShouldBeTrue();
-    }
-
-    [AvaloniaFact]
-    public void A_second_unreadable_prompt_file_is_reported_and_the_line_is_taken_back()
-    {
-        // The guard that stops this warning displacing a more important one compared the message
-        // on screen against the one it had just overwritten, so a second broken file was never
-        // mentioned and the line then stayed up naming a file that had been deleted.
-        var viewModel = CreateViewModel();
-        var first = Path.Combine(PromptDirectory, "a.md");
-        var second = Path.Combine(PromptDirectory, "b.md");
-
-        File.WriteAllText(first, "---\nlabel: A\n---\n");
-        viewModel.OnPromptsChanged();
-        viewModel.StatusMessage.ShouldContain("a.md");
-
-        File.WriteAllText(second, "---\nlabel: B\n---\n");
-        viewModel.OnPromptsChanged();
-        viewModel.StatusMessage.ShouldContain("b.md");
-
-        File.Delete(first);
-        File.Delete(second);
-        viewModel.OnPromptsChanged();
-
-        viewModel.StatusMessage.ShouldBe("Every prompt file reads now.");
-        viewModel.IsWarning.ShouldBeFalse();
-    }
-
-    [AvaloniaFact]
-    public void A_config_key_that_outlived_a_failed_save_is_cleaned_up()
-    {
-        // The prompts are files and the marker is down, but the save that was meant to drop the
-        // key did not land - a read-only config, or another window that got there first. Left
-        // alone it comes back as buttons the next time somebody deletes the folder.
-        var viewModel = CreateViewModel();
-        AnotherWindowWrites(c => c.PrebuiltCommands =
-            [new PrebuiltCommand { Label = "Stale", Text = "Should not become a button." }]);
-
-        viewModel.ReloadConfigCommand.Execute(null);
-
-        new ConfigStore(configStore.ConfigPath).Load().PrebuiltCommands.ShouldBeNull();
-        viewModel.PrebuiltCommands.Select(c => c.Label).ShouldBe(["Grammar", "Prompt"]);
-    }
-
-    [AvaloniaFact]
-    public void A_marker_without_the_files_is_not_licence_to_drop_the_config_key()
-    {
-        // The marker says the files were written once, not that they are there now. A sync client
-        // or a partial restore can bring back the small marker without the larger files, and
-        // clearing the key over that deletes the only copy of what the user wrote.
-        var viewModel = CreateViewModel();
-        AnotherWindowWrites(c => c.PrebuiltCommands =
-            [new PrebuiltCommand { Label = "Mine", Text = "Only in the config." }]);
-
-        foreach (var file in Directory.GetFiles(PromptDirectory, "*.md"))
-            File.Delete(file);
-
-        viewModel.ReloadConfigCommand.Execute(null);
-
-        new ConfigStore(configStore.ConfigPath).Load().PrebuiltCommands
-            .ShouldNotBeNull()
-            .ShouldHaveSingleItem().Text.ShouldBe("Only in the config.");
-    }
-
-    [AvaloniaFact]
-    public void A_prompt_file_that_was_fixed_stops_being_named()
-    {
-        // The warning names files. Leaving it up afterwards points at files that read fine now -
-        // or, if they were deleted rather than fixed, at files that are not there at all.
-        var viewModel = CreateViewModel();
-        var broken = Path.Combine(PromptDirectory, "notes.md");
-        File.WriteAllText(broken, "---\nlabel: Notes\n---\n");
-
-        viewModel.OnPromptsChanged();
-        viewModel.StatusMessage.ShouldContain("notes.md");
-
-        File.Delete(broken);
-        viewModel.OnPromptsChanged();
-
-        viewModel.StatusMessage.ShouldNotContain("notes.md");
-        viewModel.IsWarning.ShouldBeFalse();
-    }
-
-    [AvaloniaFact]
-    public void A_prompt_added_on_disk_becomes_a_button()
-    {
-        var viewModel = CreateViewModel();
-        new PromptLibrary(PromptDirectory).Write("shorter", "Shorter", 5, "Halve the length.");
-
-        viewModel.OnPromptsChanged();
-
-        viewModel.PrebuiltCommands.Select(c => c.Label).ShouldBe(["Shorter", "Grammar", "Prompt"]);
-    }
-
-    [AvaloniaFact]
-    public async Task A_button_built_from_a_file_sends_what_the_file_says()
-    {
-        var viewModel = CreateViewModel();
-        new PromptLibrary(PromptDirectory).Write("shorter", "Shorter", 5, "Halve the length.");
-        viewModel.OnPromptsChanged();
-
-        await viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
-        await PumpAsync();
-
-        claude.Calls.ShouldHaveSingleItem().Command.ShouldBe("Halve the length.");
-        viewModel.CommandLog[0].Source.ShouldBe("Shorter");
-    }
-
-    [AvaloniaFact]
-    public void A_prompt_file_that_holds_no_prompt_is_named()
-    {
-        // A button that is simply not there looks exactly like one that was never written.
-        var viewModel = CreateViewModel();
-        File.WriteAllText(Path.Combine(PromptDirectory, "empty.md"), "---\nlabel: Empty\n---\n");
-
-        viewModel.OnPromptsChanged();
-
-        viewModel.IsWarning.ShouldBeTrue();
-        viewModel.StatusMessage.ShouldContain("empty.md");
-    }
-
-    [AvaloniaFact]
-    public void The_several_events_one_write_raises_do_not_churn_the_buttons()
-    {
-        var viewModel = CreateViewModel();
-        var before = viewModel.PrebuiltCommands[0];
-
-        viewModel.OnPromptsChanged();
-        viewModel.OnPromptsChanged();
-
-        viewModel.PrebuiltCommands[0].ShouldBeSameAs(before);
-    }
-
     // ---------------------------------------------------------------- the shared config file
 
     [AvaloniaFact]
@@ -1669,7 +1339,7 @@ public sealed class MainViewModelTests : IDisposable
         viewModel.OnConfigFileChanged();
 
         viewModel.SelectedSttMode.ShouldBe(SttMode.Batch);
-        viewModel.StatusMessage.ShouldBe("Config changed on disk - reloaded.");
+        viewModel.StatusMessage.ShouldBe("The settings file changed and was reloaded.");
     }
 
     [AvaloniaFact]
@@ -1706,8 +1376,7 @@ public sealed class MainViewModelTests : IDisposable
 
         viewModel.SelectedSttMode.ShouldBe(SttMode.Batch);
 
-        // One sentence, not two: the stop said "Stopped." and the reload used to overwrite it.
-        viewModel.StatusMessage.ShouldBe("Stopped. The config changed on disk and was reloaded.");
+        viewModel.StatusMessage.ShouldBe("The settings file changed and was reloaded.");
     }
 
     [AvaloniaFact]
@@ -1759,21 +1428,22 @@ public sealed class MainViewModelTests : IDisposable
         viewModel.OnConfigFileChanged();
 
         viewModel.HotkeysEnabled.ShouldBeFalse();
+        hotkeys.Started.ShouldBeNull();
         viewModel.IsWarning.ShouldBeTrue();
-        viewModel.StatusMessage.ShouldContain("hotkeys are off");
+        viewModel.StatusMessage.ShouldContain("turned the global hotkeys off");
 
         AnotherWindowWrites(c => c.Hotkeys.Enabled = true);
         viewModel.OnConfigFileChanged();
 
         viewModel.HotkeysEnabled.ShouldBeTrue();
         viewModel.IsWarning.ShouldBeTrue();
-        viewModel.StatusMessage.ShouldContain("hotkeys are on");
+        viewModel.StatusMessage.ShouldContain("turned the global hotkeys on");
     }
 
     [AvaloniaFact]
     public void A_config_that_cannot_be_parsed_is_not_adopted_as_defaults()
     {
-        // Adopting defaults here loses every keyterm, prompt and chord in memory - and the next
+        // Adopting defaults here loses every keyterm and chord in memory - and the next
         // setting change writes them over the file the user is in the middle of fixing.
         var viewModel = CreateViewModel();
         viewModel.SelectedSttMode = SttMode.Batch;
@@ -1787,15 +1457,113 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void The_reload_button_refuses_a_config_it_cannot_parse()
+    public void A_settings_file_that_cannot_be_read_is_never_written_over()
     {
+        const string typo = "{ this is not json";
+        File.WriteAllText(configStore.ConfigPath, typo);
         var viewModel = CreateViewModel();
+
         viewModel.SelectedSttMode = SttMode.Batch;
 
-        File.WriteAllText(configStore.ConfigPath, "{ this is not json");
-        viewModel.ReloadConfigCommand.Execute(null);
-
+        File.ReadAllText(configStore.ConfigPath).ShouldBe(typo);
         viewModel.SelectedSttMode.ShouldBe(SttMode.Batch);
+        viewModel.StatusMessage.ShouldContain("not saved");
+    }
+
+    [AvaloniaFact]
+    public async Task A_setting_changed_here_goes_on_top_of_an_edit_that_is_waiting()
+    {
+        // The reload waits for the take to end. Saving this window's older copy in the meantime
+        // threw the edit away before anybody had seen it.
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        AnotherWindowWrites(c => c.Keyterms = ["Aspire"]);
+        viewModel.OnConfigFileChanged();
+
+        // Twice: the first one writes the file, and what is on disk is then what this window wrote.
+        viewModel.CopiesNote = false;
+        viewModel.SelectedLanguage = "de";
+
+        var saved = configStore.Load();
+        saved.Keyterms.ShouldBe(["Aspire"]);
+        saved.Copy.SpeechToTextNote.ShouldBeFalse();
+        saved.Stt.LanguageCode.ShouldBe("de");
+
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        await PumpAsync();
+        viewModel.CopiesNote.ShouldBeFalse();
+        viewModel.StatusMessage.ShouldBe("The settings file changed and was reloaded.");
+    }
+
+    [AvaloniaFact]
+    public void A_broken_settings_file_that_is_deleted_makes_room_for_a_good_one()
+    {
+        File.WriteAllText(configStore.ConfigPath, "{ this is not json");
+        var viewModel = CreateViewModel();
+        File.Delete(configStore.ConfigPath);
+
+        viewModel.SelectedSttMode = SttMode.Batch;
+        viewModel.CopiesNote = false;
+
+        var saved = configStore.Load();
+        saved.SttMode.ShouldBe(SttMode.Batch);
+        saved.Copy.SpeechToTextNote.ShouldBeFalse();
+        viewModel.IsWarning.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task Hotkeys_switched_off_stay_off_when_the_file_was_repaired_in_the_meantime()
+    {
+        var good = File.ReadAllText(configStore.ConfigPath);
+        var viewModel = CreateViewModel();
+        File.WriteAllText(configStore.ConfigPath, "{ this is not json");
+        viewModel.OnConfigFileChanged();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        File.WriteAllText(configStore.ConfigPath, good);
+        viewModel.OnConfigFileChanged();
+
+        viewModel.HotkeysEnabled = false;
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        await PumpAsync();
+
+        viewModel.HotkeysEnabled.ShouldBeFalse();
+        configStore.Load().Hotkeys.Enabled.ShouldBeFalse();
+        viewModel.IsWarning.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task A_change_that_waited_for_a_recording_that_never_started_goes_in()
+    {
+        var viewModel = CreateViewModel();
+        var connecting = new TaskCompletionSource();
+        engines.NextStart = connecting;
+        var starting = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        AnotherWindowWrites(c => c.Hotkeys.Enabled = false);
+        viewModel.OnConfigFileChanged();
+        viewModel.HotkeysEnabled.ShouldBeTrue();
+
+        connecting.SetException(new InvalidOperationException("refused"));
+        await starting;
+
+        viewModel.HotkeysEnabled.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task A_settings_file_broken_during_a_take_is_said_when_it_ends()
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        File.WriteAllText(configStore.ConfigPath, "{ this is not json");
+        viewModel.OnConfigFileChanged();
+
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+
+        viewModel.IsWarning.ShouldBeTrue();
+        viewModel.StatusMessage.ShouldContain("could not be read");
+
+        // And neither a command nor the next take makes it go away: it is still true.
+        await TypeCommandAsync();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
         viewModel.IsWarning.ShouldBeTrue();
         viewModel.StatusMessage.ShouldContain("could not be read");
     }
@@ -1803,20 +1571,19 @@ public sealed class MainViewModelTests : IDisposable
     [AvaloniaFact]
     public void Applying_another_windows_config_does_not_write_it_straight_back()
     {
-        // A key this build does not know - which is what a preview build's config looks like to a
-        // stable one now that the two ship side by side. MumblrConfig drops unknown properties on
-        // load, so a reload that echoed the file back would delete it, wake the other window, and
-        // the two would write at each other for as long as both are open.
+        // A reload that echoed the file back would wake the other window, and the two would write at
+        // each other for as long as both are open. The layout gives it away: this file is not
+        // formatted the way a save formats it.
         var viewModel = CreateViewModel();
         AnotherWindowWrites(c => c.SttMode = SttMode.Batch);
 
-        var raw = File.ReadAllText(configStore.ConfigPath).TrimEnd();
-        File.WriteAllText(configStore.ConfigPath, raw[..raw.LastIndexOf('}')] + ",\n  \"somethingNewer\": 1\n}");
+        var raw = File.ReadAllText(configStore.ConfigPath) + "\n\n\n";
+        File.WriteAllText(configStore.ConfigPath, raw);
 
         viewModel.OnConfigFileChanged();
 
         viewModel.SelectedSttMode.ShouldBe(SttMode.Batch);
-        File.ReadAllText(configStore.ConfigPath).ShouldContain("somethingNewer");
+        File.ReadAllText(configStore.ConfigPath).ShouldBe(raw);
     }
 
     [AvaloniaFact]
@@ -1837,7 +1604,7 @@ public sealed class MainViewModelTests : IDisposable
             return new CommandResult(true, "Removed the last sentence.", "{}", TimeSpan.FromSeconds(1));
         };
 
-        await viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        await TypeCommandAsync();
         await PumpAsync();
 
         claude.Calls.Count.ShouldBe(1);
@@ -1855,12 +1622,12 @@ public sealed class MainViewModelTests : IDisposable
         await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
         attention.Wanted.ShouldBeTrue();
         attention.Begins.ShouldBe(1);
-        viewModel.WindowTitle.ShouldBe("\u25CF Recording - mumblr");
+        viewModel.WindowTitle.ShouldBe($"\u25CF Recording - {Title}");
 
         await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
         attention.Wanted.ShouldBeFalse();
         attention.Begins.ShouldBe(1);
-        viewModel.WindowTitle.ShouldBe("mumblr");
+        viewModel.WindowTitle.ShouldBe(Title);
     }
 
     [AvaloniaFact]
@@ -1875,16 +1642,54 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task Closing_the_window_mid_take_still_gets_the_last_words()
+    {
+        // Shutdown blocks the thread the stop used to come back on. With a stop that takes any time at
+        // all, as every real one does, the app hung there and the text never reached the file.
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        engines.Last!.Commit("Schon da.");
+        engines.Last.StopGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        engines.Last.TextOnStop = "Und das Ende.";
+        _ = Task.Delay(100, TestContext.Current.CancellationToken).ContinueWith(_ => engines.Last.StopGate.SetResult(), TaskScheduler.Default);
+
+        viewModel.Shutdown();
+
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe("Schon da. Und das Ende.");
+    }
+
+    [AvaloniaFact]
+    public async Task Closing_the_window_calls_off_a_running_edit()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Original.";
+        var stopped = false;
+        claude.AsyncBehaviour = (_, path) =>
+        {
+            File.WriteAllText(path, "Orig");
+            return new TaskCompletionSource<CommandResult>().Task;
+        };
+        claude.OnCancelled = () => stopped = true;
+
+        _ = TypeCommandAsync();
+        await PumpAsync();
+        viewModel.Shutdown();
+
+        stopped.ShouldBeTrue();
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe("Original.");
+    }
+
+    [AvaloniaFact]
     public async Task A_command_on_its_own_does_not_ask_for_attention()
     {
         // Claude working costs money too, but it ends on its own; the flash is for the one
         // state only the user can end.
         var viewModel = CreateViewModel();
 
-        await viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        await TypeCommandAsync();
 
         attention.Begins.ShouldBe(0);
-        viewModel.WindowTitle.ShouldBe("mumblr");
+        viewModel.WindowTitle.ShouldBe(Title);
     }
 
     [AvaloniaFact]
@@ -1924,7 +1729,7 @@ public sealed class MainViewModelTests : IDisposable
         claude.FileContentAfterRun = "Anders.";
 
         await DictateAsync(viewModel, "Erster Satz.", "Zweiter Satz.");
-        await viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        await TypeCommandAsync();
 
         editor.Text.ShouldBe("Anders.");
         File.ReadAllText(RawPath).ShouldBe("Erster Satz. Zweiter Satz.");
@@ -1936,18 +1741,16 @@ public sealed class MainViewModelTests : IDisposable
         var viewModel = CreateViewModel();
         await DictateAsync(viewModel, "Eins zwei.");
         claude.FileContentAfterRun = "A";
-        await viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        await TypeCommandAsync();
         claude.FileContentAfterRun = "B";
-        await viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        await TypeCommandAsync();
 
         viewModel.CanRestoreRaw.ShouldBeTrue();
         viewModel.RestoreRawCommand.Execute(null);
 
         editor.Text.ShouldBe("Eins zwei.");
         File.ReadAllText(viewModel.DocumentPath).ShouldBe("Eins zwei.");
-        // Not a prebuilt command and never sent to Claude, so the "prebuilt:" slot stays empty.
-        viewModel.CommandLog[0].Source.ShouldBeEmpty();
-        viewModel.CommandLog[0].CommandText.ShouldContain("raw");
+        viewModel.CommandLog[0].CommandText.ShouldBe("Back to the original dictation");
         viewModel.CommandLog[0].Status.ShouldBe(CommandStatus.Succeeded);
         viewModel.CanRestoreRaw.ShouldBeFalse();
 
@@ -2023,7 +1826,7 @@ public sealed class MainViewModelTests : IDisposable
 
         var gate = new TaskCompletionSource<CommandResult>();
         claude.AsyncBehaviour = (_, _) => gate.Task;
-        var running = viewModel.RunPrebuiltCommand.ExecuteAsync(viewModel.PrebuiltCommands[0]);
+        var running = TypeCommandAsync();
         await PumpAsync();
         viewModel.CanRestoreRaw.ShouldBeFalse();
         gate.SetResult(new CommandResult(true, "done", "{}", TimeSpan.FromSeconds(1)));
@@ -2053,6 +1856,788 @@ public sealed class MainViewModelTests : IDisposable
         File.ReadAllText(RawPath).ShouldBe("eins zwei\n\ndrei");
     }
 
+    // ---------------------------------------------------------------- the command field
+
+    [AvaloniaFact]
+    public async Task A_slash_command_sends_its_text_and_shows_its_name()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "erster satz";
+        claude.FileContentAfterRun = "Erster Satz.";
+
+        await TypeCommandAsync("/grammar but keep it lower case");
+
+        claude.Calls.Single().Command.ShouldStartWith(ShippedCommands.Grammar.Text!);
+        claude.Calls.Single().Command.ShouldContain("but keep it lower case");
+        viewModel.CommandLog[0].CommandText.ShouldBe("/grammar but keep it lower case");
+        viewModel.Composer.Text.ShouldBeEmpty();
+    }
+
+    [AvaloniaFact]
+    public async Task An_unknown_slash_command_is_named_and_stays_in_the_field()
+    {
+        var viewModel = CreateViewModel();
+
+        await TypeCommandAsync("/grandma please");
+
+        claude.Calls.ShouldBeEmpty();
+        viewModel.StatusMessage.ShouldContain("/grandma");
+        viewModel.IsWarning.ShouldBeTrue();
+        viewModel.Composer.Text.ShouldBe("/grandma please");
+    }
+
+    [AvaloniaFact]
+    public async Task A_skill_that_cannot_be_read_is_reported_and_nothing_runs()
+    {
+        skills.Commands.Add(new SlashCommand("gone", "Deleted a moment ago", Path: Path.Combine(workspace, "gone", "SKILL.md")));
+        var viewModel = CreateViewModel();
+
+        await TypeCommandAsync("/gone");
+
+        claude.Calls.ShouldBeEmpty();
+        viewModel.CommandLog.ShouldBeEmpty();
+        viewModel.StatusMessage.ShouldContain("/gone could not be read");
+        viewModel.IsCommanding.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task A_failed_command_comes_back_into_the_field()
+    {
+        var viewModel = CreateViewModel();
+        claude.Behaviour = (_, _) => new CommandResult(false, "claude timed out after 180s", "", TimeSpan.FromSeconds(180));
+
+        await TypeCommandAsync("/prompt");
+
+        // The space keeps the menu closed: this is a command to run again, not one to look for.
+        viewModel.Composer.Text.ShouldBe("/prompt ");
+        viewModel.Composer.IsMenuOpen.ShouldBeFalse();
+        viewModel.CanRevert.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task A_failed_command_does_not_overwrite_what_was_typed_since()
+    {
+        var viewModel = CreateViewModel();
+        var gate = new TaskCompletionSource<CommandResult>();
+        claude.AsyncBehaviour = (_, _) => gate.Task;
+
+        var running = TypeCommandAsync("erster Versuch");
+        await PumpAsync();
+        viewModel.Composer.Text = "zweiter Gedanke";
+        gate.SetResult(new CommandResult(false, "no", "", TimeSpan.Zero));
+        await running;
+
+        viewModel.Composer.Text.ShouldBe("zweiter Gedanke");
+    }
+
+    // ---------------------------------------------------------------- the edit card and undo
+
+    [AvaloniaFact]
+    public async Task The_edit_card_follows_a_spoken_command_from_listening_to_undo()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Erster Satz. Zweiter Satz.";
+        claude.FileContentAfterRun = "Erster Satz.";
+        var gate = new TaskCompletionSource<CommandResult>();
+        claude.AsyncBehaviour = (_, _) => gate.Task;
+
+        viewModel.PressCommandButton();
+        await PumpAsync();
+        viewModel.IsEditCardOpen.ShouldBeTrue();
+        viewModel.CurrentEdit!.Status.ShouldBe(CommandStatus.Recording);
+        viewModel.IsSpeakingCommand.ShouldBeTrue();
+        viewModel.IsClaudeWorking.ShouldBeFalse();
+        viewModel.CommandButtonText.ShouldBe("Release to run");
+
+        capture.Emit(new byte[640]);
+        viewModel.ReleaseCommandButton();
+        await PumpAsync();
+        viewModel.CurrentEdit.Headline.ShouldBe("Claude is editing");
+        viewModel.IsSpeakingCommand.ShouldBeFalse();
+        viewModel.IsClaudeWorking.ShouldBeTrue();
+        viewModel.CanCopy.ShouldBeFalse();
+        viewModel.IsEditCardExpiring.ShouldBeFalse();
+
+        gate.SetResult(new CommandResult(true, "Zweiten Satz entfernt.", "{}", TimeSpan.FromSeconds(4)));
+        await PumpAsync();
+        viewModel.CurrentEdit.Headline.ShouldBe("Zweiten Satz entfernt.");
+        viewModel.CurrentEdit.CanUndo.ShouldBeTrue();
+        viewModel.IsEditCardExpiring.ShouldBeTrue();
+
+        viewModel.RevertLastCommandCommand.Execute(null);
+        viewModel.IsEditCardOpen.ShouldBeFalse();
+        editor.Text.ShouldBe("Erster Satz. Zweiter Satz.");
+    }
+
+    [AvaloniaFact]
+    public async Task The_card_stays_while_the_pointer_is_on_it()
+    {
+        var viewModel = CreateViewModel();
+        claude.FileContentAfterRun = "Anders.";
+        await TypeCommandAsync();
+
+        viewModel.HoldEditCard(true);
+        viewModel.IsEditCardExpiring.ShouldBeFalse();
+        viewModel.IsEditCardOpen.ShouldBeTrue();
+
+        viewModel.HoldEditCard(false);
+        viewModel.IsEditCardExpiring.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task The_card_stays_when_the_pointer_was_there_before_the_answer()
+    {
+        var viewModel = CreateViewModel();
+        claude.FileContentAfterRun = "Anders.";
+        viewModel.HoldEditCard(true);
+
+        await TypeCommandAsync();
+        viewModel.IsEditCardExpiring.ShouldBeFalse();
+
+        // Coming back to the window with a click on the card is not a reason to take it away.
+        viewModel.WindowActivated(false);
+        viewModel.WindowActivated(true);
+        viewModel.IsEditCardExpiring.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task The_time_to_undo_starts_when_somebody_is_looking()
+    {
+        var viewModel = CreateViewModel();
+        claude.FileContentAfterRun = "Anders.";
+        viewModel.WindowActivated(false);
+
+        await TypeCommandAsync();
+        viewModel.IsEditCardOpen.ShouldBeTrue();
+        viewModel.IsEditCardExpiring.ShouldBeFalse();
+
+        viewModel.WindowActivated(true);
+        viewModel.IsEditCardExpiring.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task An_edit_called_off_leaves_the_text_and_gives_the_words_back()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Original.";
+        claude.AsyncBehaviour = async (_, path) =>
+        {
+            // Half way through the file when it is stopped.
+            File.WriteAllText(path, "Orig");
+            await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
+            throw new InvalidOperationException("never reached");
+        };
+
+        var running = TypeCommandAsync("mach das kürzer");
+        await PumpAsync();
+        viewModel.IsClaudeWorking.ShouldBeTrue();
+        await viewModel.CancelEditCommand.ExecuteAsync(null);
+        await running;
+
+        viewModel.IsCommanding.ShouldBeFalse();
+        viewModel.IsEditCardOpen.ShouldBeFalse();
+        viewModel.CommandLog[0].Status.ShouldBe(CommandStatus.Cancelled);
+        viewModel.CanRevert.ShouldBeFalse();
+        viewModel.Composer.Text.ShouldBe("mach das kürzer");
+        editor.Text.ShouldBe("Original.");
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe("Original.");
+
+        // And the next one is not born cancelled.
+        claude.AsyncBehaviour = null;
+        claude.FileContentAfterRun = "Kurz.";
+        await TypeCommandAsync();
+        editor.Text.ShouldBe("Kurz.");
+    }
+
+    [AvaloniaFact]
+    public async Task A_command_can_be_called_off_while_the_recording_is_still_being_paused()
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        var pause = new TaskCompletionSource();
+        engines.Last!.StopGate = pause;
+
+        var running = TypeCommandAsync("mach das kürzer");
+        await PumpAsync();
+        viewModel.IsEditCardOpen.ShouldBeTrue();
+        viewModel.IsClaudeWorking.ShouldBeTrue();
+
+        await viewModel.CancelEditCommand.ExecuteAsync(null);
+        viewModel.IsEditCardOpen.ShouldBeFalse();
+
+        pause.SetResult();
+        await running;
+        await PumpAsync();
+
+        claude.Calls.ShouldBeEmpty();
+        viewModel.CommandLog[0].Status.ShouldBe(CommandStatus.Cancelled);
+        viewModel.Composer.Text.ShouldBe("mach das kürzer");
+        viewModel.IsRecording.ShouldBeTrue();
+        capture.IsCapturing.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task A_command_can_be_called_off_while_its_words_are_being_recognised()
+    {
+        var viewModel = CreateViewModel();
+        engines.ClipGate = new TaskCompletionSource();
+
+        viewModel.PressCommandButton();
+        await PumpAsync();
+        capture.Emit(new byte[640]);
+        viewModel.ReleaseCommandButton();
+        await PumpAsync();
+        viewModel.CurrentEdit!.Status.ShouldBe(CommandStatus.Transcribing);
+
+        await viewModel.CancelEditCommand.ExecuteAsync(null);
+        await PumpAsync();
+
+        claude.Calls.ShouldBeEmpty();
+        viewModel.IsCommandActive.ShouldBeFalse();
+        viewModel.IsEditCardOpen.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task What_is_said_while_the_recording_is_being_paused_is_part_of_the_command()
+    {
+        // The pause takes up to five seconds and the words are said in the first of them.
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        var pause = new TaskCompletionSource();
+        engines.Last!.StopGate = pause;
+
+        viewModel.PressCommandButton();
+        viewModel.CurrentEdit!.Headline.ShouldStartWith("Listening");
+        capture.Emit(new byte[640]);
+        viewModel.ReleaseCommandButton();
+        capture.IsCapturing.ShouldBeFalse();
+        await PumpAsync();
+        pause.SetResult();
+        await PumpAsync();
+
+        engines.ClipBytes.ShouldBe(640);
+        claude.Calls.Count.ShouldBe(1);
+    }
+
+    [AvaloniaFact]
+    public async Task A_command_spoken_right_after_stop_has_its_microphone_at_once()
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        var pause = new TaskCompletionSource();
+        engines.Last!.StopGate = pause;
+        var stopping = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        capture.IsCapturing.ShouldBeFalse();
+
+        viewModel.PressCommandButton();
+        capture.IsCapturing.ShouldBeTrue();
+        capture.Emit(new byte[640]);
+        viewModel.ReleaseCommandButton();
+        // Let go, so nobody is listening any more, whatever is still being waited for.
+        viewModel.IsSpeakingCommand.ShouldBeFalse();
+        viewModel.IsClaudeWorking.ShouldBeTrue();
+
+        pause.SetResult();
+        await stopping;
+        await PumpAsync();
+
+        engines.ClipBytes.ShouldBe(640);
+        claude.Calls.Count.ShouldBe(1);
+        viewModel.IsRecording.ShouldBeFalse();
+        capture.IsCapturing.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task Stopping_the_recording_under_a_spoken_command_leaves_it_the_microphone()
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        var pause = new TaskCompletionSource();
+        engines.Last!.StopGate = pause;
+
+        viewModel.PressCommandButton();
+        var stopping = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        capture.IsCapturing.ShouldBeTrue();
+        capture.Emit(new byte[640]);
+        pause.SetResult();
+        await stopping;
+        await PumpAsync();
+        viewModel.ReleaseCommandButton();
+        await PumpAsync();
+
+        engines.ClipBytes.ShouldBe(640);
+        viewModel.IsRecording.ShouldBeFalse();
+        capture.IsCapturing.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task A_command_let_go_while_connecting_does_not_open_the_microphone_again()
+    {
+        var viewModel = CreateViewModel();
+        var connecting = new TaskCompletionSource();
+        engines.NextStart = connecting;
+        engines.ClipGate = new TaskCompletionSource();
+        var starting = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+
+        viewModel.PressCommandButton();
+        capture.Emit(new byte[640]);
+        viewModel.ReleaseCommandButton();
+        connecting.SetResult();
+        await starting;
+        await PumpAsync();
+
+        viewModel.CurrentEdit!.Status.ShouldBe(CommandStatus.Transcribing);
+        capture.IsCapturing.ShouldBeFalse();
+        engines.ClipBytes.ShouldBe(640);
+
+        engines.ClipGate.SetResult();
+        await PumpAsync();
+        viewModel.IsRecording.ShouldBeTrue();
+        capture.IsCapturing.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task Still_busy_is_over_when_the_command_is()
+    {
+        var viewModel = CreateViewModel();
+        claude.AsyncBehaviour = (_, _) => new TaskCompletionSource<CommandResult>().Task;
+        var running = TypeCommandAsync("eins");
+        await PumpAsync();
+        await viewModel.CopyCommand.ExecuteAsync(null);
+        viewModel.IsWarning.ShouldBeTrue();
+
+        await viewModel.CancelEditCommand.ExecuteAsync(null);
+        await running;
+
+        viewModel.IsWarning.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task The_undo_hotkey_waits_for_a_command_that_is_getting_ready()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "alt";
+        claude.FileContentAfterRun = "neu";
+        await TypeCommandAsync();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        var pause = new TaskCompletionSource();
+        engines.Last!.StopGate = pause;
+        var running = TypeCommandAsync();
+
+        viewModel.RevertLastCommandCommand.Execute(null);
+
+        editor.Text.ShouldBe("neu");
+        viewModel.IsEditCardOpen.ShouldBeTrue();
+        pause.SetResult();
+        await running;
+    }
+
+    [AvaloniaFact]
+    public void An_update_does_not_restart_over_a_text_that_is_not_in_the_file()
+    {
+        var viewModel = CreateViewModel();
+        viewModel.UpdateVersion = "9.9.9";
+        File.Delete(viewModel.DocumentPath);
+        Directory.CreateDirectory(viewModel.DocumentPath);
+
+        viewModel.UseVersionButtonCommand.Execute(null);
+
+        viewModel.UpdateActivity.ShouldBe(UpdateActivity.None);
+        viewModel.StatusMessage.ShouldContain("Not updated");
+    }
+
+    [AvaloniaFact]
+    public async Task Text_typed_while_the_command_is_getting_ready_stays()
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        var pause = new TaskCompletionSource();
+        engines.Last!.StopGate = pause;
+
+        var running = TypeCommandAsync("erster");
+        viewModel.Composer.Text = "zweiter";
+        pause.SetResult();
+        await running;
+
+        viewModel.Composer.Text.ShouldBe("zweiter");
+    }
+
+    [AvaloniaFact]
+    public async Task A_command_typed_right_after_stop_waits_for_the_last_words()
+    {
+        // They arrived while Claude was already working on the file, and its edit then replaced them.
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        var pause = new TaskCompletionSource();
+        engines.Last!.StopGate = pause;
+        engines.Last.TextOnStop = "Das Ende.";
+        var given = string.Empty;
+        claude.Behaviour = (_, path) =>
+        {
+            given = File.ReadAllText(path);
+            return new CommandResult(true, "ok", "", TimeSpan.Zero);
+        };
+
+        var stopping = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        var running = TypeCommandAsync();
+        await PumpAsync();
+        pause.SetResult();
+        await stopping;
+        await running;
+
+        given.ShouldBe("Das Ende.");
+        editor.Text.ShouldBe("Das Ende.");
+        viewModel.IsRecording.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task A_file_that_cannot_be_written_fails_the_command_and_frees_the_window()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Text.";
+        // A directory in its place: a sync client's lock is not portable, this is.
+        File.Delete(viewModel.DocumentPath);
+        Directory.CreateDirectory(viewModel.DocumentPath);
+
+        await TypeCommandAsync();
+
+        claude.Calls.ShouldBeEmpty();
+        viewModel.IsCommandActive.ShouldBeFalse();
+        viewModel.CurrentEdit!.Headline.ShouldContain("could not be written");
+        editor.IsReadOnly.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task Stopping_while_the_recording_reconnects_leaves_the_microphone_closed()
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        var connecting = new TaskCompletionSource();
+        engines.NextStart = connecting;
+        var running = TypeCommandAsync();
+        await PumpAsync();
+        viewModel.IsRecording.ShouldBeTrue();
+
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        connecting.SetResult();
+        await running;
+
+        viewModel.IsRecording.ShouldBeFalse();
+        capture.IsCapturing.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task A_second_press_while_connecting_does_not_open_a_second_backend()
+    {
+        var viewModel = CreateViewModel();
+        var connecting = new TaskCompletionSource();
+        engines.NextStart = connecting;
+
+        hotkeys.Trigger(HotkeyAction.ToggleRecording);
+        hotkeys.Trigger(HotkeyAction.ToggleRecording);
+        await PumpAsync();
+        connecting.SetResult();
+        await PumpAsync();
+
+        engines.Created.Count.ShouldBe(1);
+        viewModel.IsRecording.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task A_command_typed_while_connecting_pauses_the_recording_that_comes_up()
+    {
+        var viewModel = CreateViewModel();
+        var connecting = new TaskCompletionSource();
+        engines.NextStart = connecting;
+        var micWhileClaudeRan = true;
+        claude.Behaviour = (_, _) =>
+        {
+            micWhileClaudeRan = capture.IsCapturing;
+            return new CommandResult(true, "ok", "", TimeSpan.Zero);
+        };
+
+        var starting = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        var running = TypeCommandAsync();
+        connecting.SetResult();
+        await starting;
+        await running;
+        await PumpAsync();
+
+        micWhileClaudeRan.ShouldBeFalse();
+        viewModel.IsRecording.ShouldBeTrue();
+        capture.IsCapturing.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task A_recording_in_the_middle_of_the_text_goes_on_there_after_a_command_that_changed_nothing()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Anfang. Ende.";
+        editor.CaretOffset = "Anfang.".Length;
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        engines.Last!.Commit("Eins.");
+        await PumpAsync();
+
+        await TypeCommandAsync("was meinst du?");
+        engines.Last!.Commit("Zwei.");
+        await PumpAsync();
+
+        editor.Text.ShouldBe("Anfang. Eins. Zwei. Ende.");
+    }
+
+    [AvaloniaFact]
+    public async Task A_command_called_off_while_it_is_spoken_never_reaches_Claude()
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+
+        viewModel.PressCommandButton();
+        await PumpAsync();
+        capture.Emit(new byte[640]);
+        await viewModel.CancelEditCommand.ExecuteAsync(null);
+        viewModel.ReleaseCommandButton();
+        await PumpAsync();
+
+        claude.Calls.ShouldBeEmpty();
+        viewModel.IsCommanding.ShouldBeFalse();
+        viewModel.IsEditCardOpen.ShouldBeFalse();
+        // The take it interrupted goes on.
+        viewModel.IsRecording.ShouldBeTrue();
+        capture.IsCapturing.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task A_spoken_command_that_failed_can_be_run_again_from_the_field()
+    {
+        var viewModel = CreateViewModel();
+        claude.Behaviour = (_, _) => new CommandResult(false, "no", "", TimeSpan.Zero);
+
+        viewModel.PressCommandButton();
+        await PumpAsync();
+        capture.Emit(new byte[640]);
+        viewModel.ReleaseCommandButton();
+        await PumpAsync();
+
+        viewModel.Composer.Text.ShouldBe(claude.Calls.Single().Command);
+    }
+
+    [AvaloniaFact]
+    public async Task Only_the_edit_that_undo_would_take_back_offers_it()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "null";
+        claude.FileContentAfterRun = "eins";
+        await TypeCommandAsync("eins");
+        claude.FileContentAfterRun = "zwei";
+        await TypeCommandAsync("zwei");
+        await TypeCommandAsync("nichts");
+
+        viewModel.CommandLog.Select(item => item.IsNextUndo).ShouldBe([false, true, false]);
+
+        viewModel.ToggleHistoryCommand.Execute(null);
+        viewModel.RevertLastCommandCommand.Execute(null);
+
+        editor.Text.ShouldBe("eins");
+        viewModel.CommandLog.Select(item => item.IsNextUndo).ShouldBe([false, false, true]);
+        // What came of it is on the page, so the page is what is shown.
+        viewModel.IsHistoryOpen.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task Of_record_and_copy_the_next_step_is_the_one_that_stands_out()
+    {
+        var viewModel = CreateViewModel();
+        viewModel.CanCopy.ShouldBeFalse();
+        viewModel.IsCopyNext.ShouldBeFalse();
+        viewModel.ShowsHistory.ShouldBeFalse();
+
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        engines.Last!.Commit("Gesagt.");
+        await PumpAsync();
+        viewModel.CanCopy.ShouldBeTrue();
+        viewModel.IsCopyNext.ShouldBeFalse();
+
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        await PumpAsync();
+        viewModel.IsCopyNext.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task Undo_takes_back_the_edit_and_not_what_was_dictated_after_it()
+    {
+        var viewModel = CreateViewModel();
+        await DictateAsync(viewModel, "ähm der erste Gedanke");
+        claude.FileContentAfterRun = "Der erste Gedanke.";
+        await TypeCommandAsync();
+        await DictateAsync(viewModel, "Und der zweite.");
+        editor.Text.ShouldBe("Der erste Gedanke. Und der zweite.");
+
+        viewModel.RevertLastCommandCommand.Execute(null);
+
+        editor.Text.ShouldBe("ähm der erste Gedanke Und der zweite.");
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe(editor.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task Undo_keeps_what_was_said_into_the_middle_of_the_edit()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "alt";
+        claude.FileContentAfterRun = "Ganz neu geschrieben.";
+        await TypeCommandAsync();
+        editor.CaretOffset = "Ganz".Length;
+        await DictateAsync(viewModel, "und gar");
+        editor.Text.ShouldBe("Ganz und gar neu geschrieben.");
+
+        viewModel.RevertLastCommandCommand.Execute(null);
+
+        editor.Text.ShouldBe("alt und gar");
+        viewModel.StatusMessage.ShouldContain("at the end");
+    }
+
+    [AvaloniaFact]
+    public async Task Undo_reaches_past_a_command_that_failed()
+    {
+        // The failed one left a snapshot on the stack once, and the first press undid nothing.
+        var viewModel = CreateViewModel();
+        editor.Text = "Original.";
+        claude.FileContentAfterRun = "Umgeschrieben.";
+        await TypeCommandAsync("eins");
+        claude.FileContentAfterRun = null;
+        claude.Behaviour = (_, _) => new CommandResult(false, "no", "", TimeSpan.Zero);
+        await TypeCommandAsync("zwei");
+
+        viewModel.RevertLastCommandCommand.Execute(null);
+
+        editor.Text.ShouldBe("Original.");
+    }
+
+    [AvaloniaFact]
+    public async Task The_history_takes_over_from_the_card_and_leaves_for_a_recording()
+    {
+        var viewModel = CreateViewModel();
+        claude.FileContentAfterRun = "Anders.";
+        await TypeCommandAsync();
+
+        viewModel.ToggleHistoryCommand.Execute(null);
+        viewModel.IsHistoryOpen.ShouldBeTrue();
+        viewModel.HasHistory.ShouldBeTrue();
+        viewModel.IsEditCardOpen.ShouldBeFalse();
+
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        viewModel.IsHistoryOpen.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task Bringing_back_the_dictation_ends_the_empty_history_even_without_a_command()
+    {
+        // Typed over by hand, so nothing had been in the history until now.
+        var viewModel = CreateViewModel();
+        await DictateAsync(viewModel, "Gesagt.");
+        editor.Text = "Getippt.";
+        var noticed = false;
+        viewModel.PropertyChanged += (_, e) => noticed |= e.PropertyName == nameof(MainViewModel.HasHistory);
+
+        viewModel.RestoreRawCommand.Execute(null);
+
+        editor.Text.ShouldBe("Gesagt.");
+        noticed.ShouldBeTrue();
+        viewModel.HasHistory.ShouldBeTrue();
+    }
+
+    // ---------------------------------------------------------------- copy
+
+    [AvaloniaFact]
+    public async Task Copy_says_that_the_text_was_spoken_unless_told_not_to()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Der Text.";
+
+        await viewModel.CopyCommand.ExecuteAsync(null);
+        editor.Clipboard.ShouldBe(CopyConfig.DefaultNote + "\n\nDer Text.");
+        viewModel.CopyButtonText.ShouldBe("Copied");
+
+        viewModel.CopiesNote = false;
+        await viewModel.CopyCommand.ExecuteAsync(null);
+        editor.Clipboard.ShouldBe("Der Text.");
+        new ConfigStore(configStore.ConfigPath).Load().Copy.SpeechToTextNote.ShouldBeFalse();
+
+        // On the clipboard only: the file is what was said.
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe("Der Text.");
+    }
+
+    [AvaloniaFact]
+    public async Task Copying_nothing_leaves_the_clipboard_alone()
+    {
+        var viewModel = CreateViewModel();
+
+        await viewModel.CopyCommand.ExecuteAsync(null);
+
+        editor.Clipboard.ShouldBeNull();
+        viewModel.StatusMessage.ShouldBe("Nothing to copy yet.");
+    }
+
+    // ---------------------------------------------------------------- what the window says
+
+    [AvaloniaFact]
+    public void A_warning_is_never_in_the_footer_and_goes_when_dismissed()
+    {
+        devices.Devices.Clear();
+        var viewModel = CreateViewModel();
+
+        viewModel.IsWarning.ShouldBeTrue();
+        viewModel.FooterText.ShouldBe(Path.GetFileName(viewModel.DocumentPath));
+
+        viewModel.DismissWarningCommand.Execute(null);
+        viewModel.IsWarning.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public void Opening_the_picker_finds_a_microphone_that_was_plugged_in_since()
+    {
+        var viewModel = CreateViewModel();
+        devices.Devices.Add(new Mumblr.Core.Audio.AudioDeviceInfo("dev-2", "Headset"));
+
+        viewModel.RescanDevices();
+
+        viewModel.Devices.Select(d => d.Id).ShouldBe(["dev-1", "dev-2"]);
+        viewModel.SelectedDevice!.Id.ShouldBe("dev-1");
+        viewModel.IsWarning.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public void A_config_that_was_repaired_takes_its_warning_with_it()
+    {
+        File.WriteAllText(configStore.ConfigPath, "{ this is not json");
+        var viewModel = CreateViewModel();
+        viewModel.StatusMessage.ShouldContain("could not be read");
+
+        File.WriteAllText(configStore.ConfigPath, """{"microphoneDeviceId":"dev-1","hotkeys":{"enabled":false}}""");
+        viewModel.OnConfigFileChanged();
+
+        viewModel.IsWarning.ShouldBeFalse();
+        viewModel.SelectedDevice!.Id.ShouldBe("dev-1");
+    }
+
+    [Theory]
+    [InlineData("auto", "Any language")]
+    [InlineData("de", "German")]
+    [InlineData("en", "English")]
+    [InlineData("xq", "xq")]
+    [InlineData("not a code", "not a code")]
+    [InlineData(null, "")]
+    public void A_language_code_reads_as_a_word(string? code, string expected) => Converters.NameOf(code).ShouldBe(expected);
+
+    [Theory]
+    [InlineData("Microphone (NVIDIA Broadcast)", "NVIDIA Broadcast")]
+    [InlineData("Headset (Jabra (2nd gen))", "Jabra (2nd gen)")]
+    [InlineData("Yeti", "Yeti")]
+    [InlineData("Line ()", "Line ()")]
+    [InlineData("(odd)", "(odd)")]
+    [InlineData(null, "")]
+    public void A_closed_picker_shows_the_part_of_the_name_that_tells(string? device, string expected) =>
+        Converters.ShortNameOf(device).ShouldBe(expected);
+
     // ---------------------------------------------------------------- language picker
 
     [AvaloniaFact]
@@ -2062,7 +2647,6 @@ public sealed class MainViewModelTests : IDisposable
 
         viewModel.Languages.ShouldBe(["auto", "de", "en"]);
         viewModel.SelectedLanguage.ShouldBe("auto");
-        viewModel.SttStatusText.ShouldNotContain("auto");
     }
 
     [AvaloniaFact]
@@ -2073,7 +2657,6 @@ public sealed class MainViewModelTests : IDisposable
         viewModel.SelectedLanguage = "de";
 
         new ConfigStore(configStore.ConfigPath).Load().Stt.LanguageCode.ShouldBe("de");
-        viewModel.SttStatusText.ShouldEndWith("de");
 
         await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
         engines.Last!.Options!.LanguageCode.ShouldBe("de");
@@ -2111,7 +2694,7 @@ public sealed class MainViewModelTests : IDisposable
 
         var viewModel = CreateViewModel();
 
-        viewModel.SttStatusText.ShouldNotContain("AUTO");
+        Converters.NameOf(viewModel.SelectedLanguage).ShouldBe("Any language");
         Mumblr.Core.Stt.SttSessionOptionsFactory.ForRecording(configStore.Load(), SttMode.Realtime)
             .LanguageCode.ShouldBeNull();
     }
@@ -2157,12 +2740,13 @@ public sealed class MainViewModelTests : IDisposable
     public void A_config_reload_re_reads_the_picker()
     {
         var viewModel = CreateViewModel();
-        var edited = configStore.Load();
-        edited.Stt.LanguageCode = "en";
-        edited.Stt.Languages = ["de", "en", "fr"];
-        configStore.Save(edited);
 
-        viewModel.ReloadConfigCommand.Execute(null);
+        AnotherWindowWrites(c =>
+        {
+            c.Stt.LanguageCode = "en";
+            c.Stt.Languages = ["de", "en", "fr"];
+        });
+        viewModel.OnConfigFileChanged();
 
         viewModel.Languages.ShouldBe(["auto", "de", "en", "fr"]);
         viewModel.SelectedLanguage.ShouldBe("en");

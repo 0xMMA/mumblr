@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using Avalonia;
 using Mumblr.App.Updates;
+using Mumblr.App.Views;
 using Velopack;
 
 namespace Mumblr.App;
@@ -111,6 +112,6 @@ internal static class Program
 #if DEBUG
             .WithDeveloperTools()
 #endif
-            .WithInterFont()
+            .WithMumblrFonts()
             .LogToTrace();
 }

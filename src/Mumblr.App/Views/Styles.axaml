@@ -1,101 +1,441 @@
 <Styles xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="using:Mumblr.App.Views.Controls">
 
+    <!-- A colour here always answers "who is writing right now". Red is you, blue is Claude, and
+         both are absent while nobody is. Amber is the one exception: something needs you. Anything
+         else that wants attention has to get it from size and place. -->
     <Styles.Resources>
-        <Color x:Key="Ink">#0E1116</Color>
-        <Color x:Key="Panel">#161B22</Color>
-        <Color x:Key="PanelRaised">#1C232C</Color>
-        <Color x:Key="Hairline">#2A323D</Color>
-        <Color x:Key="TextDim">#8A94A2</Color>
-        <Color x:Key="Live">#FF4D4D</Color>
-        <Color x:Key="Working">#F2B544</Color>
-        <Color x:Key="Good">#4CC38A</Color>
+        <Color x:Key="Page">#171B21</Color>
+        <Color x:Key="Body">#22272F</Color>
+        <Color x:Key="Raised">#2F3640</Color>
+        <Color x:Key="RaisedHover">#39414D</Color>
+        <Color x:Key="Line">#363D48</Color>
+        <Color x:Key="Ink">#E3E8EE</Color>
+        <Color x:Key="InkDim">#9AA5B3</Color>
+        <Color x:Key="InkFaint">#5E6977</Color>
+        <Color x:Key="You">#FF5A54</Color>
+        <Color x:Key="YouDeep">#4A1C20</Color>
+        <Color x:Key="Claude">#7DB2FF</Color>
+        <Color x:Key="ClaudeDeep">#1B3150</Color>
+        <Color x:Key="Notice">#F2B544</Color>
+        <Color x:Key="NoticeDeep">#3D3118</Color>
 
+        <SolidColorBrush x:Key="PageBrush" Color="{StaticResource Page}" />
+        <SolidColorBrush x:Key="BodyBrush" Color="{StaticResource Body}" />
+        <SolidColorBrush x:Key="RaisedBrush" Color="{StaticResource Raised}" />
+        <SolidColorBrush x:Key="RaisedHoverBrush" Color="{StaticResource RaisedHover}" />
+        <SolidColorBrush x:Key="LineBrush" Color="{StaticResource Line}" />
         <SolidColorBrush x:Key="InkBrush" Color="{StaticResource Ink}" />
-        <SolidColorBrush x:Key="PanelBrush" Color="{StaticResource Panel}" />
-        <SolidColorBrush x:Key="PanelRaisedBrush" Color="{StaticResource PanelRaised}" />
-        <SolidColorBrush x:Key="HairlineBrush" Color="{StaticResource Hairline}" />
-        <SolidColorBrush x:Key="TextDimBrush" Color="{StaticResource TextDim}" />
-        <SolidColorBrush x:Key="LiveBrush" Color="{StaticResource Live}" />
-        <SolidColorBrush x:Key="WorkingBrush" Color="{StaticResource Working}" />
-        <SolidColorBrush x:Key="GoodBrush" Color="{StaticResource Good}" />
+        <SolidColorBrush x:Key="InkDimBrush" Color="{StaticResource InkDim}" />
+        <SolidColorBrush x:Key="InkFaintBrush" Color="{StaticResource InkFaint}" />
+        <SolidColorBrush x:Key="YouBrush" Color="{StaticResource You}" />
+        <SolidColorBrush x:Key="YouDeepBrush" Color="{StaticResource YouDeep}" />
+        <SolidColorBrush x:Key="YouTextBrush" Color="#FF8D88" />
+        <SolidColorBrush x:Key="SelectionBrush" Color="#3A4A62" />
+        <SolidColorBrush x:Key="ClaudeBrush" Color="{StaticResource Claude}" />
+        <SolidColorBrush x:Key="ClaudeDeepBrush" Color="{StaticResource ClaudeDeep}" />
+        <SolidColorBrush x:Key="NoticeBrush" Color="{StaticResource Notice}" />
+        <SolidColorBrush x:Key="NoticeDeepBrush" Color="{StaticResource NoticeDeep}" />
+
+        <FontFamily x:Key="TextFont">fonts:mumblr#iA Writer Quattro S</FontFamily>
+
+        <!-- What the Fluent theme draws by itself - popups, menus, tooltips, scroll bars - follows
+             the same palette and typeface. -->
+        <FontFamily x:Key="ContentControlThemeFontFamily">fonts:mumblr#IBM Plex Sans</FontFamily>
+        <SolidColorBrush x:Key="ToolTipBackground" Color="{StaticResource Raised}" />
+        <SolidColorBrush x:Key="ToolTipForeground" Color="{StaticResource Ink}" />
+        <SolidColorBrush x:Key="ToolTipBorderBrush" Color="{StaticResource Line}" />
+        <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="{StaticResource Raised}" />
+        <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="{StaticResource Line}" />
+        <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="{StaticResource Raised}" />
+        <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="{StaticResource Line}" />
+        <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="{StaticResource RaisedHover}" />
+        <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedUnfocused" Color="{StaticResource RaisedHover}" />
+        <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="{StaticResource RaisedHover}" />
+
+        <!-- One button template for all of them; what differs is a class. The Fluent one repaints its
+             presenter on every state, which each variant would have to undo again. -->
+        <ControlTheme x:Key="PlainButton" TargetType="Button">
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <ContentPresenter Name="PART_ContentPresenter"
+                                      Background="{TemplateBinding Background}"
+                                      BorderBrush="{TemplateBinding BorderBrush}"
+                                      BorderThickness="{TemplateBinding BorderThickness}"
+                                      CornerRadius="{TemplateBinding CornerRadius}"
+                                      Padding="{TemplateBinding Padding}"
+                                      Content="{TemplateBinding Content}"
+                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{StaticResource RaisedBrush}" />
+            </Style>
+            <Style Selector="^:pressed">
+                <Setter Property="Background" Value="{StaticResource LineBrush}" />
+            </Style>
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="0.45" />
+            </Style>
+        </ControlTheme>
+
+        <!-- A setting, not a form field: the value itself is the control, and a border would give
+             three of them the weight of the recording they sit under. -->
+        <ControlTheme x:Key="Picker" TargetType="ComboBox">
+            <Setter Property="Foreground" Value="{StaticResource InkDimBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="6,0" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="MaxDropDownHeight" Value="400" />
+            <Setter Property="PlaceholderForeground" Value="{StaticResource NoticeBrush}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="Frame"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}">
+                        <DockPanel Margin="{TemplateBinding Padding}">
+                            <PathIcon DockPanel.Dock="Right" Width="8" Height="8" Margin="5,1,0,0"
+                                      Foreground="{TemplateBinding Foreground}"
+                                      Data="M 0,3 L 1.2,1.8 L 5,5.6 L 8.8,1.8 L 10,3 L 5,8 Z" />
+                            <Panel VerticalAlignment="Center">
+                                <TextBlock Text="{TemplateBinding PlaceholderText}"
+                                           Foreground="{TemplateBinding PlaceholderForeground}"
+                                           TextTrimming="CharacterEllipsis"
+                                           IsVisible="{TemplateBinding SelectionBoxItem, Converter={x:Static ObjectConverters.IsNull}}" />
+                                <ContentPresenter Content="{TemplateBinding SelectionBoxItem}"
+                                                  ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                  IsVisible="{TemplateBinding SelectionBoxItem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                            </Panel>
+                            <Popup Name="PART_Popup"
+                                   IsOpen="{TemplateBinding IsDropDownOpen, Mode=TwoWay}"
+                                   MinWidth="{Binding Bounds.Width, RelativeSource={RelativeSource TemplatedParent}}"
+                                   MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                                   PlacementTarget="Frame"
+                                   Placement="BottomEdgeAlignedLeft"
+                                   IsLightDismissEnabled="True"
+                                   InheritsTransform="True">
+                                <Border Background="{StaticResource RaisedBrush}"
+                                        BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                                        CornerRadius="8" Padding="0,4" Margin="0,4,0,0">
+                                    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                        <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </DockPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{StaticResource RaisedBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            </Style>
+            <Style Selector="^:focus-visible">
+                <Setter Property="BorderBrush" Value="{StaticResource InkDimBrush}" />
+            </Style>
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="0.45" />
+            </Style>
+        </ControlTheme>
+
+        <ControlTheme x:Key="Tick" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{StaticResource InkDimBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="6,0">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Border Name="Box" Width="14" Height="14" CornerRadius="4" VerticalAlignment="Center"
+                                    BorderThickness="1.5" BorderBrush="{StaticResource InkFaintBrush}">
+                                <Path Name="Mark" IsVisible="False" Data="M 2,5.5 L 4.4,8 L 9,3"
+                                      Stroke="{StaticResource BodyBrush}" StrokeThickness="1.8"
+                                      StrokeLineCap="Round" StrokeJoin="Round" />
+                            </Border>
+                            <ContentPresenter Content="{TemplateBinding Content}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{StaticResource RaisedBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            </Style>
+            <Style Selector="^:checked /template/ Border#Box">
+                <Setter Property="Background" Value="{StaticResource InkDimBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource InkDimBrush}" />
+            </Style>
+            <Style Selector="^:checked /template/ Path#Mark">
+                <Setter Property="IsVisible" Value="True" />
+            </Style>
+            <Style Selector="^:focus-visible">
+                <Setter Property="BorderBrush" Value="{StaticResource InkDimBrush}" />
+            </Style>
+        </ControlTheme>
     </Styles.Resources>
 
-    <Style Selector="Border.bar">
-        <Setter Property="Background" Value="{StaticResource PanelBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource HairlineBrush}" />
-        <Setter Property="Padding" Value="12,8" />
+    <Style Selector="Window">
+        <Setter Property="FontFamily" Value="fonts:mumblr#IBM Plex Sans" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
     </Style>
 
-    <Style Selector="TextBlock.label">
-        <Setter Property="Foreground" Value="{StaticResource TextDimBrush}" />
-        <Setter Property="FontSize" Value="11" />
+    <Style Selector="TextBlock.quiet">
+        <Setter Property="Foreground" Value="{StaticResource InkDimBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <Style Selector="ToolTip">
+        <Setter Property="MaxWidth" Value="320" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="10,8" />
+    </Style>
+
+    <!-- One column down the whole window, as wide as the text gets. The bands run to the edges, what
+         is in them does not: in a maximized window Record and Copy stay where the text is. -->
+    <Style Selector=":is(Control).column">
+        <Setter Property="MaxWidth" Value="680" />
+    </Style>
+
+    <!-- The two bands. Whichever channel is live takes its band's whole colour: a recording left
+         running has to be visible from the other side of the desk, and a red dot is not. -->
+    <Style Selector="Border.band">
+        <Setter Property="Background" Value="{StaticResource BodyBrush}" />
+        <Setter Property="Transitions">
+            <Transitions>
+                <BrushTransition Property="Background" Duration="0:0:0.18" />
+            </Transitions>
+        </Setter>
+    </Style>
+    <Style Selector="Border.band.you">
+        <Setter Property="Background" Value="{StaticResource YouDeepBrush}" />
+    </Style>
+    <Style Selector="Border.band.claude">
+        <Setter Property="Background" Value="{StaticResource ClaudeDeepBrush}" />
+    </Style>
+
+    <!-- record and copy: the two ends of the loop, and the only two filled buttons -->
+    <Style Selector="Button.record, Button.copy">
+        <Setter Property="Height" Value="38" />
+        <Setter Property="CornerRadius" Value="19" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.record">
+        <Setter Property="MinWidth" Value="112" />
+        <Setter Property="Background" Value="{StaticResource RaisedBrush}" />
+    </Style>
+    <Style Selector="Button.record:pointerover">
+        <Setter Property="Background" Value="{StaticResource RaisedHoverBrush}" />
+    </Style>
+    <Style Selector="Button.copy">
+        <Setter Property="MinWidth" Value="88" />
+        <Setter Property="Background" Value="{StaticResource RaisedBrush}" />
+    </Style>
+    <Style Selector="Button.copy:pointerover">
+        <Setter Property="Background" Value="{StaticResource RaisedHoverBrush}" />
+    </Style>
+    <Style Selector="Border.you Button.copy">
+        <Setter Property="Background" Value="#6A2B2F" />
+    </Style>
+    <!-- One of the two is what comes next, and only that one is bright. They never trade places. -->
+    <Style Selector="Button.record.next, Button.copy.next">
+        <Setter Property="Background" Value="{StaticResource InkBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource PageBrush}" />
+    </Style>
+    <Style Selector="Button.record.next:pointerover, Button.copy.next:pointerover">
+        <Setter Property="Background" Value="White" />
+    </Style>
+    <Style Selector="Button.record.live, Button.record.live:pointerover">
+        <Setter Property="Background" Value="{StaticResource YouBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource PageBrush}" />
+    </Style>
+    <Style Selector="Button.record:disabled, Button.copy:disabled">
+        <Setter Property="Background" Value="{StaticResource RaisedBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+    </Style>
+
+    <!-- The record mark is a dot that becomes a square, the way every recorder has done it. -->
+    <Style Selector="Border.mark">
+        <Setter Property="Width" Value="12" />
+        <Setter Property="Height" Value="12" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Background" Value="#E8322C" />
         <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Transitions">
+            <Transitions>
+                <CornerRadiusTransition Property="CornerRadius" Duration="0:0:0.18" />
+            </Transitions>
+        </Setter>
+    </Style>
+    <Style Selector="Border.mark.live">
+        <Setter Property="CornerRadius" Value="2" />
+        <Setter Property="Background" Value="{StaticResource PageBrush}" />
     </Style>
 
-    <Style Selector="TextBlock.mono">
-        <Setter Property="FontFamily" Value="Cascadia Mono,Consolas,DejaVu Sans Mono,monospace" />
+    <Style Selector="Button.small">
+        <Setter Property="Height" Value="26" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="Padding" Value="8,0" />
+        <Setter Property="Foreground" Value="{StaticResource InkDimBrush}" />
+    </Style>
+    <Style Selector="Button.small:pointerover, Button.small.on">
+        <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+    </Style>
+    <Style Selector="Button.outlined">
+        <Setter Property="BorderBrush" Value="{StaticResource InkFaintBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+    </Style>
+    <Style Selector="Button:focus-visible">
+        <Setter Property="BorderBrush" Value="{StaticResource InkDimBrush}" />
     </Style>
 
-    <Style Selector="Border.badge">
+    <Style Selector="c|LevelTrace">
+        <Setter Property="RestBrush" Value="{StaticResource LineBrush}" />
+        <Setter Property="TraceBrush" Value="{StaticResource YouBrush}" />
+    </Style>
+    <Style Selector="Border.you c|LevelTrace">
+        <Setter Property="RestBrush" Value="#74353A" />
+    </Style>
+
+    <!-- the field that tells Claude what to change -->
+    <Style Selector="Border.field">
+        <Setter Property="Background" Value="{StaticResource PageBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="10" />
-        <Setter Property="Padding" Value="10,3" />
-        <Setter Property="Background" Value="{StaticResource PanelRaisedBrush}" />
-        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Padding" Value="4" />
+    </Style>
+    <Style Selector="Border.field:focus-within">
+        <Setter Property="BorderBrush" Value="{StaticResource InkDimBrush}" />
+    </Style>
+    <Style Selector="Border.field.listening TextBox">
+        <Setter Property="Opacity" Value="0" />
+    </Style>
+    <Style Selector="Border.field TextBox">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="Padding" Value="8,6" />
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        <Setter Property="CaretBrush" Value="{StaticResource InkBrush}" />
+        <Setter Property="PlaceholderForeground" Value="{StaticResource InkDimBrush}" />
+    </Style>
+    <Style Selector="Border.field TextBox:pointerover /template/ Border#PART_BorderElement, Border.field TextBox:focus /template/ Border#PART_BorderElement">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
     </Style>
 
-    <Style Selector="Border.badge.live">
-        <Setter Property="Background" Value="#3A1D22" />
+    <!-- The theme halves it on top of the colour, and this line is the only one that says what the field is for. -->
+    <Style Selector="Border.field TextBox /template/ TextBlock#PART_Placeholder">
+        <Setter Property="Foreground" Value="{StaticResource InkDimBrush}" />
+        <Setter Property="Opacity" Value="1" />
     </Style>
 
-    <Style Selector="Border.badge.working">
-        <Setter Property="Background" Value="#3A3220" />
+    <!-- cards that float over the page: the edit and the "/" menu -->
+    <Style Selector="Border.floating">
+        <Setter Property="Background" Value="{StaticResource RaisedBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="BoxShadow" Value="0 8 24 0 #66000000" />
+        <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+    <Style Selector="Border.floating.you">
+        <Setter Property="Background" Value="{StaticResource YouDeepBrush}" />
+        <Setter Property="BorderBrush" Value="#74353A" />
+    </Style>
+    <Style Selector="Border.floating.claude">
+        <Setter Property="Background" Value="{StaticResource ClaudeDeepBrush}" />
+        <Setter Property="BorderBrush" Value="#2C4C78" />
+    </Style>
+    <Style Selector="Border.floating.failed">
+        <Setter Property="Background" Value="{StaticResource NoticeDeepBrush}" />
+        <Setter Property="BorderBrush" Value="#66521F" />
+    </Style>
+
+    <Style Selector="ListBox.menu">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="4" />
+    </Style>
+    <Style Selector="ListBox.menu ListBoxItem">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Padding" Value="8,6" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="ListBox.menu ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="#465061" />
+    </Style>
+    <Style Selector="ListBox.menu ListBoxItem:selected TextBlock.quiet">
+        <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+    </Style>
+
+    <!-- What is left to undo with, as a line that runs out. Plays once per card, over exactly the
+         time the card stays (MainViewModel.EditCardLifetime). -->
+    <Style Selector="Border.fuse">
+        <Setter Property="Height" Value="2" />
+        <Setter Property="Background" Value="{StaticResource InkDimBrush}" />
+        <Setter Property="RenderTransformOrigin" Value="0%,50%" />
+        <Setter Property="Opacity" Value="0" />
+    </Style>
+    <Style Selector="Border.fuse.burning">
+        <Setter Property="Opacity" Value="1" />
+        <Style.Animations>
+            <Animation Duration="0:0:10" FillMode="Forward">
+                <KeyFrame Cue="0%"><Setter Property="ScaleTransform.ScaleX" Value="1" /></KeyFrame>
+                <KeyFrame Cue="100%"><Setter Property="ScaleTransform.ScaleX" Value="0" /></KeyFrame>
+            </Animation>
+        </Style.Animations>
     </Style>
 
     <Style Selector="Ellipse.dot">
-        <Setter Property="Width" Value="8" />
-        <Setter Property="Height" Value="8" />
-        <Setter Property="Fill" Value="{StaticResource TextDimBrush}" />
+        <Setter Property="Width" Value="7" />
+        <Setter Property="Height" Value="7" />
         <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Fill" Value="{StaticResource InkFaintBrush}" />
     </Style>
-
-    <Style Selector="Ellipse.dot.live">
-        <Setter Property="Fill" Value="{StaticResource LiveBrush}" />
+    <Style Selector="Ellipse.dot.failed">
+        <Setter Property="Fill" Value="{StaticResource NoticeBrush}" />
     </Style>
-
-    <Style Selector="Ellipse.dot.working">
-        <Setter Property="Fill" Value="{StaticResource WorkingBrush}" />
+    <Style Selector="Ellipse.dot.you">
+        <Setter Property="Fill" Value="{StaticResource YouBrush}" />
     </Style>
-
-    <Style Selector="Border.card">
-        <Setter Property="Background" Value="{StaticResource PanelRaisedBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource HairlineBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="6" />
-        <Setter Property="Padding" Value="10" />
-        <Setter Property="Margin" Value="0,0,0,8" />
+    <Style Selector="Ellipse.dot.claude">
+        <Setter Property="Fill" Value="{StaticResource ClaudeBrush}" />
     </Style>
-
-    <!-- The hotkey switch in the status bar. On reads like its neighbours with a green label; off,
-         where a fresh install starts, is the state worth a glance. -->
-    <Style Selector="Button.on /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Foreground" Value="{StaticResource GoodBrush}" />
-    </Style>
-    <Style Selector="Button.off /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Foreground" Value="{StaticResource WorkingBrush}" />
-    </Style>
-    <Style Selector="Button.on:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.off:disabled /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Foreground" Value="{StaticResource TextDimBrush}" />
-    </Style>
-
-    <!-- Spacing for the wrapping toolbar: the bottom margin is what keeps a folded second line
-         from touching the first. -->
-    <Style Selector=":is(Control).toolbar">
-        <Setter Property="Margin" Value="0,0,10,4" />
-    </Style>
-
-    <Style Selector="Button.primary">
-        <Setter Property="MinWidth" Value="92" />
-        <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Style Selector="Ellipse.dot.you, Ellipse.dot.claude">
+        <Style.Animations>
+            <Animation Duration="0:0:1.4" IterationCount="Infinite" PlaybackDirection="Alternate" Easing="SineEaseInOut">
+                <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1" /></KeyFrame>
+                <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.25" /></KeyFrame>
+            </Animation>
+        </Style.Animations>
     </Style>
 </Styles>

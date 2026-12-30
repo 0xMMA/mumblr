@@ -5,7 +5,7 @@
 # mumblr
 
 **Think out loud, get a prompt. Speech to markdown in the folder you start it from, with edits by
-voice through your local Claude Code.**
+voice or keyboard through your local Claude Code.**
 
 [![ci](https://img.shields.io/github/actions/workflow/status/0xMMA/mumblr/ci.yml?branch=main&label=ci&style=flat-square)](https://github.com/0xMMA/mumblr/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/0xMMA/mumblr?label=release&style=flat-square)](https://github.com/0xMMA/mumblr/releases/latest)
@@ -14,7 +14,9 @@ voice through your local Claude Code.**
 
 [Releases](https://github.com/0xMMA/mumblr/releases) · [CI](https://github.com/0xMMA/mumblr/actions/workflows/ci.yml) · [Issues](https://github.com/0xMMA/mumblr/issues)
 
-<img src="docs/assets/screenshot.png" width="920" alt="The mumblr window: dictation buffer on the left, command log on the right." />
+<img src="docs/assets/recording.png" width="400" alt="The mumblr window while recording: the band with the record button is red, and the words still being recognised are tinted." />
+&nbsp;
+<img src="docs/assets/edited.png" width="400" alt="The same window after an edit by Claude: the text is a structured prompt, and a card says what changed and offers an undo." />
 
 ### [Download for Windows](https://github.com/0xMMA/mumblr/releases/latest)
 
@@ -22,8 +24,8 @@ voice through your local Claude Code.**
 zip does not: unzip it and add the folder to `PATH` yourself.
 
 Bring two paid services of your own: an [ElevenLabs](https://elevenlabs.io) key, billed per minute
-of audio, and [Claude Code](https://claude.com/claude-code) on your `PATH` if you want the command
-channel. mumblr is free and talks to nothing besides those two.
+of audio, and [Claude Code](https://claude.com/claude-code) on your `PATH` if you want the edits. mumblr is free and
+talks to those two, and to GitHub for its own updates.
 
 </div>
 
@@ -31,7 +33,7 @@ channel. mumblr is free and talks to nothing besides those two.
 
 A voice recorder built around one loop: thinking out loud while you develop, and turning that into
 text a coding agent can use. It is deliberately narrow - one markdown file in the folder you start
-it from, spoken edits handed to your local Claude Code, and the whole buffer on your clipboard the
+it from, edits handed to your local Claude Code, and the whole text on your clipboard the
 moment you ask for it. Nothing stops you dictating a shopping list with it; nothing is optimized for that
 either. The roadmap follows the development loop: prompts, notes, commit messages, the things you
 say to an agent.
@@ -43,59 +45,90 @@ mumblr .
 That creates `dictated-<timestamp>.md` in the current folder and opens a window. Next to it go
 `dictated-<timestamp>.wav`, the audio, and `dictated-<timestamp>.raw.md`, what speech-to-text
 produced (after the dictionary pass) and nothing an LLM wrote. Talk, press stop, record again,
-run a command over the result - the files stay on disk for any Claude Code session to read by
-path, and **Copy** puts the whole buffer on your clipboard when you are actually done.
+let Claude edit the result - the files stay on disk for any Claude Code session to read by path,
+and **Copy** puts the text on your clipboard when you are actually done.
 
-## The two channels
+## The window
 
-**Channel 1 - content.** Your speech becomes the text in the buffer. Two interchangeable backends,
-both built, switchable in the UI:
+Narrow on purpose: it is meant to stand beside your terminal like a sidebar, and it opens where you
+last closed it. A wider window gets more air, not more columns. From top to bottom it is the way
+the text goes - your voice, the page, Claude - and the colour says who is writing: red is you, blue
+is Claude, amber wants something from you.
+
+**Copy** puts the whole text on your clipboard, with one line in front that tells the reader it was
+spoken: *Dictated and transcribed by speech-to-text: words may be misheard, so read it for what was
+meant.* An agent that knows this looks for the name you meant instead of believing the one it was
+given. The **Dictation note** checkbox under the button switches the line off, and `copy.note` in the settings file
+rewords it. It is only ever on the clipboard, never in the file.
+
+## Dictating
+
+Your speech becomes the text on the page. Two interchangeable backends, switchable in the window:
 
 | Mode | What it does | Keyterms |
 |---|---|---|
-| **Realtime** (default) | Scribe v2 Realtime over a websocket. Committed segments append as you speak, partials only show in the preview line and never enter the buffer. | 50, 20 chars |
+| **Realtime** (default) | Scribe v2 Realtime over a websocket. Text is written as you speak; words still being decided on are shown tinted in their place and are not part of the text yet. | 50, 20 chars |
 | **Batch** | Scribe v2, one POST when you stop. Slower to first text, highest accuracy. | 1000, 50 chars |
 
 `no_verbatim` is on, so filler words and false starts are dropped inside the model. The language is
-auto-detected by default, which handles German with English technical terms out of the box; when a
-short take in another language throws the detection off, the **LANG** picker in the toolbar sets the
-main language for the next recording and for spoken commands, and `stt.languages` in the config is
-the list it offers. In Realtime the other languages in that list stay allowed next to the one you
-picked; auto stays open to every language. Client side there
-is a deterministic dictionary pass with no LLM involved (`clod code` -> `Claude Code`).
+detected by default (**Any language**), which handles German with English technical terms out of the box. When a
+short take in another language throws the detection off, the language picker sets the main language
+for the next recording and for spoken commands. In Realtime the other languages in its list
+(`stt.languages`) stay allowed next to the one you picked.
+Client side there is a deterministic dictionary pass with no LLM involved (`clod code` ->
+`Claude Code`).
 
-**Channel 2 - commands.** Hold the command key (or the **Hold to edit** button), say what to change,
-let go. The clip goes through batch STT with the first 100 keyterms - more would bill every few
-seconds of command as 20 - and the resulting command plus the absolute file path go to
-your locally installed `claude -p`, which edits the file with its own Read/Edit tools. Typical
-commands: *delete the last sentence*, *replace X with Y*, *clean this up*, *turn this into a
-prompt*. Expect 15-30 s with Opus at high effort. Nothing from this channel ever lands in the
-content file - it goes to the command log panel with a one-line summary of what changed, written in
-the language you dictated in, and every call is snapshotted so you can revert it. Revert is one step
-at a time; **Raw** puts the dictation back exactly as it was transcribed, whatever the commands did
-since, and is itself revertible. The raw file is read-only on disk between appends, so a command
-cannot edit it even though Claude has edit rights in the folder.
+## Editing with Claude
+
+One field at the bottom, two ways to use it:
+
+- **Type** what should change and press Enter: *delete the last sentence*, *replace X with Y*,
+  *shorter*.
+- **Hold to speak**, say it, let go. The clip goes through batch STT with the first 100 keyterms -
+  more would bill every few seconds of command as 20.
+
+Either way your local `claude -p` edits the file with its own Read/Edit tools. Expect 10-30 s with
+Opus at high effort. **Cancel**, or Escape, stops it and leaves the text as it was. A card over the
+text says what changed, in the language you dictated in, with an **Undo** that stays for ten seconds
+once you are looking at the window. After that it is still in **Edits**, together with every other
+change and the way back to your original dictation, exactly as it was transcribed. If an edit fails
+or is cancelled, your words are back in the field to run again.
+
+An undo takes back the edit, not what you dictated after it. If you spoke into the middle of what
+Claude had written, there is no such place any more, and those words go to the end. The original is
+kept in the `.raw.md`
+file, which is read-only on disk between appends, so an edit cannot reach it even though Claude has
+edit rights in the folder.
 
 Claude is told that the dictation is a speech-to-text transcript. Within the part a command
 changes, a misheard word is put back where the context makes clear what you said; two spellings of
 a name stay when they could be two people, and nothing outside that part is touched. That comes
 from the shipped header prompt (`claude.headerPrompt`) - an edited one keeps whatever you wrote.
 
-Commands you say word for word every day belong on a button instead. Every markdown file in
-`%APPDATA%\mumblr\prompts` becomes a button above the log; clicking one skips the microphone and
-the STT round trip entirely and takes the identical path from there - snapshot, `claude -p`,
-reload, revert. Two ship:
+### Skills behind the slash
 
-- **Grammar** fixes grammar, sentence structure and word order and changes nothing else: not the
+Type `/` and the menu lists what your own Claude Code offers: your skills and commands in
+`~/.claude`, then those of the plugins you have enabled. Type on to narrow it down, arrows to
+choose, Enter to run, Tab to complete the name and add something first - `/humanizer keep the
+last paragraph`. mumblr brings two of its own, always on top:
+
+- **/grammar** fixes grammar, sentence structure and word order and changes nothing else: not the
   content, and not its language. German dictation with English terms comes back as German
-  dictation with English terms. A word speech-to-text misheard is put back where the context makes
-  it clear - that restores what you said rather than changing it.
-- **Prompt** is the "get a prompt" in the tagline. It shapes the dictation into something you can
+  dictation with English terms.
+- **/prompt** is the "get a prompt" in the tagline. It shapes the dictation into something you can
   hand to a coding agent - the ask first, then the context you gave, then the constraints - and
   ends with an *Open questions* section holding every gap and contradiction as a question. It
-  adds nothing you did not say: the agent receiving the prompt can ask, you can answer, and a
-  shaping that fills the gaps for you would be inventing requirements about a codebase it has
-  never seen. Raw is one click away if it went too far.
+  adds nothing you did not say: a shaping that fills the gaps for you would be inventing
+  requirements about a codebase it has never seen.
+
+To reword one, write a skill or a command of the same name (`~/.claude/commands/grammar.md`); it
+takes the shipped one's place. Any other markdown file in that folder is a command of your own.
+
+A skill is handed to Claude as text, for this one file: Claude Code's hooks, output styles and
+`CLAUDE.md` stay out of it, because a hook that formats edited files would format your dictation.
+A skill that wants to run commands or write other files is told to do the part about the text and leave
+out the rest. Skills inside the repository you are dictating in are not offered, and there is no switch
+for that: they would let a repo you cloned run its own instructions over what you say.
 
 ## States
 
@@ -107,7 +140,7 @@ Exactly one writer at a time:
 | **Recording** | locked | STT, appending at the marker set when recording started |
 | **Commanding** | locked | `claude -p`, buffer reloaded from disk afterwards |
 
-Starting a command while recording pauses channel 1 and resumes it when the command is done.
+Starting a command while recording pauses the recording and resumes it when the command is done.
 
 While recording, the window title says so and the taskbar button flashes whenever mumblr is not
 the window in front. A recording forgotten behind the IDE keeps the microphone open and the meter
@@ -121,7 +154,7 @@ The ElevenLabs key comes from the environment only, never from a config file or 
 setx ELEVENLABS_API_KEY "your-key"    # XI_API_KEY also works
 ```
 
-`claude` must be on your `PATH` for channel 2.
+`claude` must be on your `PATH` for the edits.
 
 The installer adds mumblr to your user `PATH` and removes it again on uninstall, so `mumblr .`
 works from any folder. A `PATH` change only reaches new terminals - the one you installed from
@@ -132,65 +165,35 @@ $dir = "C:\where\you\unzipped"
 [Environment]::SetEnvironmentVariable('Path', "$([Environment]::GetEnvironmentVariable('Path','User'));$dir", 'User')
 ```
 
-Everything else lives in `%APPDATA%\mumblr\config.json` (the **Config** button opens it). One
-file, shared by every window: `mumblr .` is meant to be run per repo folder, and a setting changed
+Everything else lives in `%APPDATA%\mumblr\config.json` (**Settings file** in the `...` menu opens
+it; save it and mumblr follows). A file that cannot be read is never written over: mumblr says so,
+carries on without it, and picks it up once you have fixed it. One file, shared by every window: `mumblr .` is meant to be run per repo folder, and a setting changed
 in one window reaches the others by itself. A change that arrives during a recording or a running
 command waits for it to end rather than swapping the microphone underneath it.
 
 | Setting | Meaning |
 |---|---|
-| `microphoneDeviceId` | The chosen capture endpoint. mumblr never falls back to the Windows default; if the device is gone it shows the picker. |
+| `microphoneDeviceId` | The chosen capture endpoint. mumblr never falls back to the Windows default; if the device is gone it asks. |
 | `sttMode` | `Realtime` or `Batch` |
 | `keyterms` | Priority ordered. The head of the list survives the realtime limit of 50. A term carrying `< > { } [ ] \` or more than five words is dropped - ElevenLabs refuses the whole request over one bad term. Past 100 terms every batch request is billed as at least 20 seconds, and keyterms carry a 20% surcharge; spoken commands therefore send only the first 100. |
 | `dictionary` | Literal replacements applied to committed text |
-| `hotkeys` | `enabled` (the status bar toggle, off on a fresh install), `toggleRecording`, `copy`, `revertCommand`, `commandHoldKey` |
+| `copy` | `speechToTextNote` (the **Dictation note** checkbox), `note` (your own wording for the line) |
+| `hotkeys` | `enabled` (switched in the `...` menu, off on a fresh install), `toggleRecording`, `copy`, `revertCommand` (undo), `commandHoldKey` |
 | `claude` | `model`, `effort`, `headerPrompt`, allowed/disallowed tools, timeout |
-| `stt` | Model ids, `noVerbatim`, `languageCode` (what the LANG picker chose, unset for auto), `languages` (what it offers; with a language picked, Realtime also allows the others in it), base URL, VAD silence threshold, `keytermsEncoding` |
+| `stt` | Model ids, `noVerbatim`, `languageCode` (what the language picker chose, unset for any language), `languages` (what it offers; with a language picked, Realtime also allows the others in it), base URL, VAD silence threshold, `keytermsEncoding` |
 
 Two settings are deliberately not in the file. `ELEVENLABS_API_KEY` (or `XI_API_KEY`) carries the
 transcription key, and `MUMBLR_GITHUB_TOKEN` lets the updater read the release feed of a private
 repository. Both come from the environment only, never from config and never from the repo.
 
 Default hotkeys: `Ctrl+Alt+Space` record, hold `Ctrl+Alt+D` for a command, `Ctrl+Alt+C` copy,
-`Ctrl+Alt+Z` revert. They work while your IDE or terminal has focus - which is the point, and
+`Ctrl+Alt+Z` undo. They work while your IDE or terminal has focus - which is the point, and
 also the risk: a chord that collides with a game or another tool starts a recording you did not
-want. So a fresh install starts with them **off**: the buttons do everything, and the **hotkeys**
-toggle in the status bar turns the chords on once you have decided you want them. The same toggle
-turns them off again with one click, unregistering the chords and removing the keyboard hook. The
-state is saved either way. An upgrade keeps whatever you had.
-
-### Your prompts
-
-The command buttons are files. `%APPDATA%\mumblr\prompts\*.md`, one prompt each, written on the
-first run and yours from then on - add one, edit one, delete one, and the buttons follow without a
-restart. The **Prompts** button in the toolbar opens the folder. Frontmatter names the button and
-places it; everything below it is what goes to Claude:
-
-```markdown
----
-label: Shorter
-order: 30
----
-
-Halve the length without losing a single point. Keep the author's words and language.
-```
-
-Both keys are optional: a file with no frontmatter is a prompt named after itself, and one with no
-`order` sorts after every file that has one. Anything else between the fences - a comment, a key
-mumblr does not know - is ignored, and a block that names neither `label` nor `order` is not read
-as frontmatter at all, so a prompt may open with a horizontal rule or a line like `Rule: keep it
-short` and keep it. A file that holds no prompt, or that is not UTF-8, gets no button and the
-window says which one and why.
-
-The directory is the only place prompts come from, and it is not configurable. A prompt goes to
-`claude -p` with permission to read and edit the dictation file, so a prompt directory inside a
-repository would let a repo you cloned run its own instructions over what you dictate.
-
-Deleting a file keeps it deleted. Deleting the whole folder is how you ask for the shipped two
-back: press **Prompts** afterwards, or restart. What mumblr goes by is the `.seeded` file it writes
-in there once - delete that alone and it writes back whichever of the shipped prompts are missing.
-One it wrote and you then edited counts as missing: it comes back beside your copy rather than over
-it, so you get two buttons and delete the one you do not want.
+want. So a fresh install starts with them **off**: the buttons do everything, and **Turn global
+hotkeys on** in the `...` menu is there once you have decided you want them. While they are on, the
+bottom of the window says **Hotkeys on**, and a click there turns them off again, unregistering the
+chords and removing the keyboard hook. The state is saved either way. An upgrade keeps whatever you
+had.
 
 ### Preview builds
 
@@ -209,7 +212,7 @@ either way.
 - No wake word and no hands-free control - you press something to record.
 - No cursor injection into other applications. The output is a file and the clipboard.
 - No diarization and no long recordings. It is built for a few minutes of thinking out loud.
-- No prompt library with sharing, versions or variables. A prompt is a markdown file you own.
+- No prompt library. What Claude Code already has behind its `/` is behind this one too.
 - No cloud LLM inside the app. The only model that touches your text is the Claude Code you
   installed yourself.
 - No editing while a recording runs - one writer at a time, by design. See the state table above.
@@ -221,7 +224,7 @@ dictate anything that could not go into an external prompt: no credentials, no c
 ticket internals. LLM processing happens only through the locally installed Claude.
 
 Two hosts are contacted, and no others. ElevenLabs receives the audio. GitHub is asked for the
-release feed at startup and when you click the version button - that request carries no
+release feed at startup and when you check for updates - that request carries no
 dictation, only a version check. There is no telemetry.
 
 ## Building
@@ -231,24 +234,28 @@ dotnet test
 dotnet publish src/Mumblr.App/Mumblr.App.csproj -c Release -r win-x64 --self-contained -o publish
 ```
 
-`dotnet test` never touches the network. The handful of tests that do talk to ElevenLabs are armed
-separately, because they cost money on every run:
+`dotnet test` never touches the network. The handful of tests that do talk to ElevenLabs or run the
+real `claude` are armed separately, because they cost money on every run:
 
 ```
-MUMBLR_LIVE_TESTS=1 dotnet test --filter FullyQualifiedName~LiveElevenLabs
+MUMBLR_LIVE_TESTS=1 dotnet test --filter FullyQualifiedName~Live
 ```
 
-They exist because the rest of the suite can only assert what mumblr sends, not what ElevenLabs
-accepts - which is how the keyterm encoding shipped broken past a green build.
+They exist because the rest of the suite can only assert what mumblr sends, not what comes back -
+which is how the keyterm encoding shipped broken past a green build.
 
 | Project | What it holds |
 |---|---|
-| `src/Mumblr.Core` | State machine, STT interface and backends, audio pipeline, config, `claude -p` invocation. Platform independent and unit tested. |
+| `src/Mumblr.Core` | State machine, STT interface and backends, audio pipeline, config, skills, `claude -p` invocation. Platform independent and unit tested. |
 | `src/Mumblr.App` | Avalonia UI with AvaloniaEdit, WASAPI capture, Win32 hotkeys, Velopack. |
 | `test/Mumblr.Core.Tests` | Core unit tests |
-| `test/Mumblr.App.Tests` | Headless Avalonia tests over the whole view model, both channels |
+| `test/Mumblr.App.Tests` | Headless Avalonia tests over the view model and the real window |
 
 The STT interface exists so a local backend (Whisper, Parakeet, CPU, batch) can be dropped in later
 without touching the UI.
 
 Releases are built by GitHub Actions on Windows and packaged with Velopack: tag `vX.Y.Z` and push.
+
+The text is set in [iA Writer Quattro](https://github.com/iaolo/iA-Fonts), everything around it in
+[IBM Plex Sans](https://github.com/IBM/plex), both under the SIL Open Font License; the licences are
+in the `licenses` folder beside the app.

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -21,7 +22,7 @@ using Mumblr.Core.Commands;
 using Mumblr.Core.Config;
 using Mumblr.Core.Documents;
 using Mumblr.Core.Hotkeys;
-using Mumblr.Core.Prompts;
+using Mumblr.Core.Skills;
 using Mumblr.Core.State;
 using Mumblr.Core.Stt;
 using Mumblr.Core.Text;
@@ -37,8 +38,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly IEditorHost editor;
     private readonly ConfigStore configStore;
 
-    /// <summary>Where the command buttons come from: markdown files in the user's own directory.</summary>
-    private readonly PromptLibrary prompts;
+    /// <summary>What a "/" in the command field can name.</summary>
+    private readonly ISkillCatalog skills;
     private readonly SessionStateMachine machine = new();
     private readonly SnapshotStore snapshots = new();
     private readonly HttpClient http = new() { Timeout = TimeSpan.FromMinutes(5) };
@@ -64,8 +65,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Set by the failure paths of the running recording; cleared only when one starts.</summary>
     private string? recordingFailure;
 
-    /// <summary>Guards the window inside PrepareCommandAsync where pausing channel 1 is awaited.</summary>
+    /// <summary>
+    /// A command has been asked for and channel 1 is still being paused for it. The command exists -
+    /// it is on the screen and can be cancelled - but the machine does not say Commanding yet.
+    /// </summary>
     private bool commandStarting;
+
+    /// <summary>
+    /// A recording on its way up. Connecting takes a moment in which the machine still says Idle, and
+    /// whoever acts on that ends up with a second backend, or with a microphone nobody closes.
+    /// </summary>
+    private Task? recordingStart;
+
+    /// <summary>The backend being closed. Whoever needs its last words waits for this one.</summary>
+    private Task engineClosing = Task.CompletedTask;
+
+    /// <summary>The part of it that needs no UI thread, for the one caller that blocks it.</summary>
+    private Task engineStop = Task.CompletedTask;
 
     /// <summary>
     /// Carries a stop across a command that started inside its pause window. Stopping a realtime
@@ -81,34 +97,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Another window wrote the shared config while this one was busy. Applied on the way back to Idle.</summary>
     private bool configReloadPending;
 
-    /// <summary>Why the prompt files could not be written on start, if they could not.</summary>
-    private string? promptSeedingFailure;
-
-    /// <summary>The window is gone, so nothing may arm a watcher that nobody would ever dispose.</summary>
-    private bool disposed;
-
     /// <summary>
-    /// The prompt files that held no prompt the last time they were read. Kept so the window says
-    /// so when that changes and not on every event: the reload runs on every config change and at
-    /// the end of every take, and a warning there erases whatever the window was actually saying.
-    /// </summary>
-    private string[] skippedPrompts = [];
-
-    /// <summary>The last warning written about those files, so only that line is taken back.</summary>
-    private string? lastSkipWarning;
-
-    /// <summary>
-    /// The config file exists but could not be parsed, so this session is running on defaults. Said
-    /// out loud on start: the next setting change writes those defaults over the file, and a typo
-    /// that costs every keyterm and every prompt should not do so in silence.
+    /// The config file exists but could not be parsed. Nothing is written to it while that is so: what
+    /// this session runs on would replace every keyterm in it for the sake of one typo.
     ///
-    /// Not readonly: the reload button is how the file gets repaired without a restart, and what
-    /// this guards - the prompt seeding - has to become possible again when it is.
+    /// Not readonly: saving the repaired file is how it gets fixed without a restart.
     /// </summary>
     private bool configBroken;
 
     private IDisposable? configWatcher;
-    private IDisposable? promptWatcher;
 
     /// <summary>
     /// How a watcher is built, given a directory and a filter. A seam, not a setting: the headless
@@ -131,7 +128,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// The entry the spoken path owns. EndCommandAsync ends this one or nothing: a key-up that
-    /// arrives while a prebuilt command runs used to fail that command's entry, unlock the editor
+    /// arrives while a typed command runs used to fail that command's entry, unlock the editor
     /// and resume channel 1 underneath it.
     /// </summary>
     private CommandLogItem? spokenCommand;
@@ -145,6 +142,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool capturingCommandClip;
     private int insertOffset;
     private bool suppressConfigSave = true;
+
+    /// <summary>Long enough to read a sentence and decide against it, short enough to be gone before it is in the way.</summary>
+    public static readonly TimeSpan EditCardLifetime = TimeSpan.FromSeconds(10);
+
+    private readonly Countdown editCardExpiry;
+    private readonly Countdown messageExpiry;
+    private readonly Countdown copiedExpiry;
+
+    /// <summary>Ticks only while something is being timed: a take, or an edit.</summary>
+    private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly Stopwatch take = new();
 
     public MainViewModel(string targetDirectory, IEditorHost editor)
         : this(targetDirectory, editor, ConfigStore.Default(), CreateDeviceEnumerator(), CreateCapture(), CreateHotkeys(),
@@ -163,10 +171,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ISttEngineFactory? engineFactory = null,
         IUpdateService? updates = null,
         IAttentionService? attention = null,
-        PromptLibrary? prompts = null,
+        ISkillCatalog? skills = null,
         Func<string, string, Action, IDisposable>? fileWatcherFactory = null)
     {
-        this.prompts = prompts ?? PromptLibrary.Default();
+        this.skills = skills ?? SkillCatalog.Default();
         this.fileWatcherFactory = fileWatcherFactory
             ?? ((directory, filter, changed) => new FileChangeWatcher(directory, filter, changed));
         this.updates = updates ?? new UpdateService();
@@ -178,6 +186,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         this.hotkeys = hotkeys;
 
         TargetDirectory = targetDirectory;
+        Composer = new ComposerViewModel(this.skills, RunTypedAsync);
+        CommandLog.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasHistory));
+            OnPropertyChanged(nameof(ShowsHistory));
+        };
+
+        editCardExpiry = new Countdown(EditCardLifetime, CloseEditCard);
+        messageExpiry = new Countdown(TimeSpan.FromSeconds(5), () => MessageIsFresh = false);
+        copiedExpiry = new Countdown(TimeSpan.FromSeconds(1.6), () => JustCopied = false);
+        clock.Tick += (_, _) => Tick();
 
         var loaded = configStore.LoadDetailed();
         configBroken = loaded.Broken;
@@ -211,10 +230,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<CommandLogItem> CommandLog { get; } = [];
 
-    /// <summary>One button per entry in the config, rebuilt whenever the config is reloaded.</summary>
-    public ObservableCollection<PrebuiltCommand> PrebuiltCommands { get; } = [];
-
-    public bool HasPrebuiltCommands => PrebuiltCommands.Count > 0;
+    /// <summary>The field that takes typed commands, and its "/" menu.</summary>
+    public ComposerViewModel Composer { get; }
 
     public IReadOnlyList<SttMode> SttModes { get; } = [SttMode.Realtime, SttMode.Batch];
 
@@ -252,18 +269,32 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private string documentPath = string.Empty;
 
     [ObservableProperty]
-    private string stateLabel = "Idle";
-
-    [ObservableProperty]
     private bool isRecording;
 
     [ObservableProperty]
     private bool isCommanding;
 
-    [ObservableProperty]
-    private string hotkeyHint = string.Empty;
-
     private bool hotkeysEnabled;
+
+    /// <summary>The edit the card over the text is about: the running one, or the last.</summary>
+    [ObservableProperty]
+    private CommandLogItem? currentEdit;
+
+    [ObservableProperty]
+    private bool isEditCardOpen;
+
+    /// <summary>The card is on its way out; the bar in it shows how long there is left to undo.</summary>
+    [ObservableProperty]
+    private bool isEditCardExpiring;
+
+    [ObservableProperty]
+    private bool isHistoryOpen;
+
+    [ObservableProperty]
+    private bool messageIsFresh;
+
+    [ObservableProperty]
+    private bool justCopied;
 
     /// <summary>What the taskbar button and Alt+Tab show. Recording has to be visible from other windows.</summary>
     [ObservableProperty]
@@ -272,15 +303,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string updateVersion = string.Empty;
 
-    /// <summary>What channel 1's backend is doing right now, for the status bar.</summary>
+    /// <summary>What channel 1's backend is doing right now.</summary>
     [ObservableProperty]
     private string engineStatus = "idle";
 
     [ObservableProperty]
     private int characterCount;
 
-    [ObservableProperty]
-    private bool hasApiKey;
 
     [ObservableProperty]
     private UpdateActivity updateActivity;
@@ -294,7 +323,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// The running build, so a bug report can name the version it came from. MinVer writes the
     /// informational version, which says "0.1.2-alpha.0.7" for a build between tags where the
     /// assembly version would flatten that to a released-looking 0.1.2. The commit hash after the
-    /// "+" is dropped: it belongs in a report, not in a status bar.
+    /// "+" is dropped: it belongs in a report, not in a menu.
     /// </summary>
     public string Version { get; } = ResolveVersion(
         Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
@@ -309,30 +338,69 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return plus < 0 ? informational : informational[..plus];
     }
 
-    /// <summary>Presence only. mumblr never reads the key from config, and never displays it.</summary>
-    public string ApiStatusText => HasApiKey ? "API key" : "no API key";
+    public string MicrophoneTooltip =>
+        $"{SelectedDevice?.Name ?? "No microphone picked"}\nmumblr records from this one only and never follows the Windows default.";
 
-    public string MicrophoneLabel => SelectedDevice?.Name ?? "no microphone";
+    /// <summary>A take is running and the microphone is open.</summary>
+    public bool IsListening => IsRecording && !stopRequested;
 
-    public string SttStatusText =>
-        $"{SelectedSttMode} - {EngineStatus}" + (IsAutoLanguage(SelectedLanguage) ? string.Empty : $" \u00B7 {SelectedLanguage}");
+    /// <summary>The user is speaking a command: still their voice, so still their colour.</summary>
+    public bool IsSpeakingCommand => activeCommand is { IsListening: true };
+
+    public bool IsClaudeWorking => activeCommand is { IsWorking: true };
+
+    /// <summary>A command is under way, at whatever point of it.</summary>
+    public bool IsCommandActive => activeCommand is not null;
+
+    public string CommandButtonText => IsSpeakingCommand ? "Release to run" : "Hold to speak";
+
+    /// <summary>
+    /// Gone while listening, not just covered: the button is wider then, the line would wrap behind the
+    /// trace, and the whole band would grow under the finger.
+    /// </summary>
+    public string ComposerHint => IsSpeakingCommand ? string.Empty : "Tell Claude what to change, / for skills";
+
+    /// <summary>Everything that depends on who has the floor.</summary>
+    private void RefreshActivity()
+    {
+        OnPropertyChanged(nameof(IsListening));
+        OnPropertyChanged(nameof(IsSpeakingCommand));
+        OnPropertyChanged(nameof(IsClaudeWorking));
+        OnPropertyChanged(nameof(IsCommandActive));
+        OnPropertyChanged(nameof(CommandButtonText));
+        OnPropertyChanged(nameof(ComposerHint));
+        OnPropertyChanged(nameof(CanCopy));
+        OnPropertyChanged(nameof(IsCopyNext));
+    }
+
+    private void OnCurrentEditPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(CommandLogItem.IsListening) or nameof(CommandLogItem.IsWorking))
+            RefreshActivity();
+    }
 
     private static bool IsAutoLanguage(string? code) =>
         string.IsNullOrWhiteSpace(code) || string.Equals(code.Trim(), AutoLanguage, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The button is the only place a long update shows itself. Checking downloads the package as
-    /// part of answering, and a self-contained build takes minutes of it on a slow line - during
-    /// which this used to read the running version, so the only thing to do with the button was
-    /// press it again.
+    /// The entry in the menu, and at the bottom while there is an update to have or on its way. Checking
+    /// downloads the package as part of answering, and a self-contained build takes minutes of it on a
+    /// slow line - during which this used to read the running version, so the only thing to do with
+    /// the button was press it again.
     /// </summary>
     public string VersionButtonText => UpdateActivity switch
     {
-        UpdateActivity.Checking => "checking...",
-        UpdateActivity.Downloading => $"downloading {UpdateProgress}%",
-        UpdateActivity.Installing => "restarting...",
-        _ => HasUpdate ? $"update to {UpdateVersion} and restart" : $"v{Version}",
+        UpdateActivity.Checking => "Checking for updates\u2026",
+        UpdateActivity.Downloading => $"Downloading {UpdateProgress}%",
+        UpdateActivity.Installing => "Restarting\u2026",
+        _ => HasUpdate ? $"Update to {UpdateVersion} and restart" : $"Check for updates (v{Version})",
     };
+
+    /// <summary>
+    /// Worth a place in the window: an update to install, or one on its way. A check that has found
+    /// nothing yet is neither, and stays in the menu.
+    /// </summary>
+    public bool ShowsUpdate => HasUpdate || UpdateActivity is UpdateActivity.Downloading or UpdateActivity.Installing;
 
     public string VersionButtonTooltip => UpdateActivity switch
     {
@@ -345,6 +413,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     };
 
     public bool HasPreview => PreviewText.Length > 0;
+
+    /// <summary>
+    /// The quiet line at the bottom: what just happened, and once that is old news, the file all of
+    /// this lands in. A warning is never here - it stands in its own bar until something replaces it.
+    /// </summary>
+    public string FooterText => MessageIsFresh && !IsWarning && StatusMessage.Length > 0
+        ? StatusMessage
+        : Path.GetFileName(DocumentPath);
+
+    public string FooterTooltip => $"{DocumentPath}\n{CharacterCount:N0} characters. Saved whenever you stop, copy or run a command.";
+
+    /// <summary>What an empty page says. An empty page during a take is the one that needs explaining.</summary>
+    public string PageHint => CharacterCount > 0 || HasPreview || IsCommanding
+        ? string.Empty
+        : !IsRecording
+            ? "Press Record and think out loud."
+            : SelectedSttMode == SttMode.Realtime
+                ? "Listening. Your words appear here."
+                : "Recording. The text arrives when you stop.";
+
+    /// <summary>How long this take has been running. A recording is billed by the minute.</summary>
+    public string RecordingTime => $"{(int)take.Elapsed.TotalMinutes}:{take.Elapsed.Seconds:00}";
 
     public bool CanRevert => snapshots.CanRevert && machine.State != SessionState.Commanding;
 
@@ -387,7 +477,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// The kill switch for the global hotkeys. The status bar button flips it through
+    /// The kill switch for the global hotkeys. The window flips it through
     /// <see cref="ToggleHotkeysCommand"/>; there is deliberately no two-way binding, because a
     /// value refused inside its own change handler never reaches the control that wrote it.
     /// The refusal here is for every other caller and happens before the value changes.
@@ -402,13 +492,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             if (!value && !CanToggleHotkeys && !suppressConfigSave)
             {
-                Warn("Busy - wait for the running command to finish.");
+                WarnAboutCommand("Claude is still busy. Wait for it to finish, or cancel it.");
                 return;
             }
 
             hotkeysEnabled = value;
             OnPropertyChanged();
-            OnPropertyChanged(nameof(HotkeySwitchText));
+            OnPropertyChanged(nameof(HotkeyMenuText));
 
             if (suppressConfigSave)
                 return;
@@ -418,20 +508,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             config.Hotkeys.Enabled = value;
             Inform(value ? "Hotkeys on." : "Hotkeys off. Nothing outside this window can start a recording.");
             ApplyHotkeys();
-            TrySaveConfig();
+            SaveSetting(c => c.Hotkeys.Enabled = value);
         }
     }
 
-    public string HotkeySwitchText => HotkeysEnabled ? "hotkeys: on" : "hotkeys: off";
+    /// <summary>
+    /// For the menu. While they are on, a button at the bottom says so too and is one click from off:
+    /// a keyboard hook over the whole system should not run without being seen.
+    /// </summary>
+    public string HotkeyMenuText => HotkeysEnabled ? "Turn global hotkeys off" : "Turn global hotkeys on";
 
     /// <summary>Names the chords even while they are off - a fresh install starts there, and nothing else in the window says what they are.</summary>
     public string HotkeySwitchTooltip =>
-        $"Global hotkeys: {ChordList}. They work while another window has focus. " +
-        "Off: no key chord from any other window can start a recording. The buttons keep working.";
-
-    private string ChordList =>
-        $"{config.Hotkeys.ToggleRecording} record  ·  hold {config.Hotkeys.CommandHoldKey} command  ·  " +
-        $"{config.Hotkeys.Copy} copy  ·  {config.Hotkeys.RevertCommand} revert";
+        $"""
+         These keys work while another window has focus:
+         {config.Hotkeys.ToggleRecording}  record and stop
+         hold {config.Hotkeys.CommandHoldKey}  tell Claude
+         {config.Hotkeys.Copy}  copy
+         {config.Hotkeys.RevertCommand}  undo the last edit
+         While they are off, nothing outside this window can start a recording.
+         """;
 
     /// <summary>Unhooking under a live hold would swallow its key-up; see <see cref="CommandStarting"/>.</summary>
     public bool CanToggleHotkeys => !IsCommanding && !commandStarting;
@@ -439,7 +535,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanToggleHotkeys))]
     private void ToggleHotkeys() => HotkeysEnabled = !HotkeysEnabled;
 
-    public string RecordButtonText => IsRecording ? "Stop" : "Record";
+    /// <summary>
+    /// Both ends of a take have a wait in them - the websocket opening, the last words coming back -
+    /// and a button that says nothing during it gets pressed again, or talked at too early.
+    /// </summary>
+    public string RecordButtonText => IsRecording
+        ? stopRequested ? "Stopping" : "Stop"
+        : EngineStatus == "connecting" ? "Starting" : "Record";
 
     public string RecordButtonTooltip => IsRecording
         ? "Stop the recording. The text stays in the buffer and in the file - copy it when you are done."
@@ -449,13 +551,39 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public string CommandButtonTooltip =>
         "Hold, say what to change - \"delete the last sentence\", \"clean this up\" - then release. "
-        + "The clip goes to claude -p, which edits the file; the spoken words themselves never land in the text. "
-        + "Watch it in the command log, undo it with Revert last."
+        + "What you say here is an order for Claude and does not land in the text."
         + Chord(config.Hotkeys.CommandHoldKey, "hold ");
 
+    public string CopyButtonText => JustCopied ? "Copied" : "Copy";
+
+    public bool CanCopy => CharacterCount > 0 && !IsCommanding;
+
+    /// <summary>
+    /// There is a text and nobody is writing: taking it along is what comes next, and of the two
+    /// large buttons Copy is the one that stands out. Before that it is Record.
+    /// </summary>
+    public bool IsCopyNext => CanCopy && !IsRecording;
+
     public string CopyButtonTooltip =>
-        "Copy the whole buffer to the clipboard."
+        (CopiesNote ? "Copy the whole text, with the dictation note in front." : "Copy the whole text.")
         + Chord(config.Hotkeys.Copy);
+
+    /// <summary>Whether Copy tells the reader that this was spoken. The switch under the Copy button.</summary>
+    public bool CopiesNote
+    {
+        get => config.Copy.SpeechToTextNote;
+        set
+        {
+            if (config.Copy.SpeechToTextNote == value)
+                return;
+
+            SaveSetting(c => c.Copy.SpeechToTextNote = value);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CopyButtonTooltip));
+        }
+    }
+
+    public string CopyNoteTooltip => $"Copy puts this line in front of the text:\n\u201C{config.Copy.ResolveNote()}\u201D\nYour own wording goes into copy.note in the settings file.";
 
     /// <summary>Names the chord only while it is actually registered, so the tip never lies.</summary>
     private string Chord(string chord, string verb = "") =>
@@ -474,35 +602,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         document = DictationDocument.Create(TargetDirectory);
         DocumentPath = document.MarkdownPath;
 
-        // The first run after the upgrade writes what config.json carried into files, and a fresh
-        // install gets the shipped two. Once, and only when the directory is not there at all.
-        //
-        // Never over a config that did not parse: this session is running on defaults then, and
-        // saving them back would replace the user's file - with their prompts still inside it -
-        // before the warning below has even been drawn.
-        SeedPrompts();
-
         RefreshDevices();
-        RefreshPrebuiltCommands();
         ApplyHotkeys();
         RefreshState();
 
-        HasApiKey = ApiKeyProvider.TryGet() is not null;
         UpdateCounters();
 
         if (configBroken)
-            Warn("config.json could not be read - running on defaults. Fix the file and press the reload button, "
-                 + "or the next setting you change writes the defaults over it.");
-        else if (!HasApiKey)
+            Warn("The settings file could not be read, so mumblr runs on defaults. " + FixTheFile);
+        else if (ApiKeyProvider.TryGet() is null)
             Warn($"No API key. Set {ApiKeyProvider.PrimaryVariable} (or {ApiKeyProvider.FallbackVariable}) and restart.");
-        else if (promptSeedingFailure is { Length: > 0 })
-            // Said here rather than where it happened: RefreshDevices is loud about a microphone
-            // that is gone, and used to warn over the one notice that the migration did not run.
-            // A missing key outranks it, and costs nothing - the next start reports it again.
-            Warn(promptSeedingFailure);
         else if (!IsWarning)
             // A device warning from RefreshDevices matters more than the file name, which the
-            // toolbar shows anyway.
+            // window shows anyway.
             Inform($"Writing to {Path.GetFileName(document.MarkdownPath)}");
 
         suppressConfigSave = false;
@@ -511,11 +623,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Path.GetDirectoryName(configStore.ConfigPath) ?? string.Empty,
             Path.GetFileName(configStore.ConfigPath),
             () => Dispatcher.UIThread.Post(OnConfigFileChanged));
-
-        // Seeding arms one itself when it has just created the folder; this is for every other
-        // start, where the folder was already there.
-        if (promptWatcher is null)
-            ArmPromptWatcher();
 
         _ = CheckForUpdatesAsync();
     }
@@ -545,36 +652,37 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (!LoadConfigFromDisk())
-        {
-            Warn("config.json changed on disk but could not be read - nothing was changed.");
-            return;
-        }
-
-        if (!IsWarning)
-            Inform("Config changed on disk - reloaded.");
+        configReloadPending = true;
+        if (ApplyPendingConfigReload() && !IsWarning)
+            Inform("The settings file changed and was reloaded.");
     }
 
+    private const string FixTheFile = "Fix it and save it; until then nothing you change here is kept.";
+
     /// <summary>
-    /// Applies a reload that arrived while the session was busy, now that it is not. Silent: the
-    /// caller is in the middle of saying something of its own, and phrases both.
+    /// Applies a reload that was waiting for the session to come to rest. True when it went in: the
+    /// caller is in the middle of saying something of its own, and phrases both. A file that cannot be
+    /// read is said here, whoever asked, because the user believes it has taken effect.
     /// </summary>
     private bool ApplyPendingConfigReload()
     {
         if (!configReloadPending || IsBusy)
             return false;
 
-        return LoadConfigFromDisk();
+        if (LoadConfigFromDisk())
+            return true;
+
+        Warn("The settings file changed but could not be read, so nothing was applied. " + FixTheFile);
+        return false;
     }
 
     /// <summary>
-    /// Anything that a reload must not land in the middle of. commandStarting is the one that is
-    /// easy to miss: between the hold key going down and the Commanding state there is a window -
-    /// up to five seconds while channel 1 is paused - where the machine still reads Recording or
-    /// Idle and activeCommand is still null, but a key is physically held down. Reloading there
-    /// reinstalls the keyboard hook underneath it and the key-up is never seen.
+    /// Anything that a reload must not land in the middle of. The two that are easy to miss are the
+    /// ones the machine does not know about: a recording still connecting, and a command that is still
+    /// waiting for channel 1 while its key is physically held down. Reloading there reinstalls the
+    /// keyboard hook underneath it and the key-up is never seen.
     /// </summary>
-    private bool IsBusy => machine.State != SessionState.Idle || commandStarting || activeCommand is not null;
+    private bool IsBusy => machine.State != SessionState.Idle || recordingStart is not null || activeCommand is not null;
 
     private async Task<UpdateService.UpdateCheck> CheckForUpdatesAsync()
     {
@@ -622,11 +730,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(VersionButtonText));
         OnPropertyChanged(nameof(VersionButtonTooltip));
+        OnPropertyChanged(nameof(ShowsUpdate));
     }
 
-    partial void OnHasApiKeyChanged(bool value) => OnPropertyChanged(nameof(ApiStatusText));
-
-    partial void OnEngineStatusChanged(string value) => OnPropertyChanged(nameof(SttStatusText));
+    partial void OnEngineStatusChanged(string value) => OnPropertyChanged(nameof(RecordButtonText));
 
     /// <summary>The version button is the update button once there is something to install.</summary>
     [RelayCommand]
@@ -640,10 +747,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         if (HasUpdate)
         {
-            // Restarting on top of a running command would abandon claude mid-edit.
-            if (machine.State == SessionState.Commanding)
+            // A restart does not wait for Claude's edit, nor for the last words of a take.
+            if (IsBusy)
             {
-                Warn("Claude is still working - wait before updating.");
+                WarnAboutCommand("Stop the recording or wait for Claude, then update.");
                 return;
             }
 
@@ -657,7 +764,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         switch (await CheckForUpdatesAsync())
         {
             case UpdateService.UpdateCheck.Available:
-                Inform($"Update {UpdateVersion} downloaded - press the button again to install it and restart.");
+                Inform($"Update {UpdateVersion} downloaded - press \u201CUpdate\u201D to install it and restart.");
                 break;
             case UpdateService.UpdateCheck.UpToDate:
                 Inform($"v{Version} is the latest build.");
@@ -693,7 +800,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void InstallUpdate()
     {
-        Flush();
+        try
+        {
+            Flush();
+        }
+        catch (Exception ex)
+        {
+            // Restarting now would leave the text nowhere.
+            UpdateActivity = UpdateActivity.None;
+            Warn($"Not updated, because the dictation file could not be written: {ex.Message}");
+            return;
+        }
+
         capture.Stop();
 
         if (updates.ApplyAndRestart())
@@ -744,8 +862,31 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // Pressed again while it is still connecting. The first press stands.
+        if (recordingStart is not null || activeCommand is not null)
+            return;
+
+        try
+        {
+            recordingStart = OpenRecordingAsync(document, SelectedDevice);
+            await recordingStart;
+        }
+        finally
+        {
+            recordingStart = null;
+        }
+
+        // Nothing came of it, and a change to the settings file may have been waiting for it.
+        if (ApplyPendingConfigReload() && !IsWarning)
+            Inform("The settings file changed and was reloaded.");
+    }
+
+    private async Task OpenRecordingAsync(DictationDocument document, AudioDeviceInfo device)
+    {
         recordingFailure = null;
         stopRequested = false;
+        CloseEditCard();
+        IsHistoryOpen = false;
         document.BeginTake();
 
         try
@@ -754,20 +895,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // wherever the caret happens to be later.
             insertOffset = Math.Clamp(editor.CaretOffset, 0, editor.Text.Length);
 
-            await StartEngineAsync();
+            if (!await StartEngineAsync())
+                return;
+
             lock (wavGate)
                 wavWriter ??= new WavWriter(document.WavPath);
-            capture.Start(SelectedDevice.Id);
+
+            // A command asked for in the meantime has the microphone, or wants none. The recording comes
+            // up paused for it and gets the microphone back afterwards.
+            if (activeCommand is null)
+                capture.Start(device.Id);
 
             machine.TryStartRecording();
+            take.Restart();
             RefreshState();
-            Inform(SelectedSttMode == SttMode.Realtime ? "Recording - realtime" : "Recording - batch, text arrives on stop");
+            ClearMessage();
         }
         catch (Exception ex)
         {
-            Warn($"Could not start recording: {ex.Message}");
+            Warn($"The recording could not start: {ex.Message}");
             await SafeStopEngineAsync();
-            capture.Stop();
+            if (!capturingCommandClip)
+                capture.Stop();
+            EngineStatus = "idle";
         }
     }
 
@@ -776,13 +926,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!machine.CanStopRecording)
             return;
 
-        // Claimed before the await, exactly like commandStarting in PrepareCommandAsync and for
-        // the mirror image of its reason: a command key pressed while this stop waits for the
-        // backend takes the machine to Commanding, and the stop then has nowhere to land.
+        // Claimed before the await: a command that was already pausing this recording gets to
+        // Commanding first, and the stop then has nowhere to land.
         stopRequested = true;
+        OnPropertyChanged(nameof(RecordButtonText));
+        OnPropertyChanged(nameof(IsListening));
 
-        capture.Stop();
-        Level = 0;
+        // Not under a command that is being spoken into it.
+        if (!capturingCommandClip)
+        {
+            capture.Stop();
+            Level = 0;
+        }
+
         PreviewText = string.Empty;
 
         await SafeStopEngineAsync();
@@ -816,7 +972,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         machine.TryStopRecording();
         RefreshState();
 
-        Flush();
+        TryFlush();
 
         // Stop deliberately leaves the clipboard alone. A take is rarely one recording: you stop,
         // think, record again, and run a command over the result. Copying on every stop would
@@ -827,45 +983,78 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // in the middle of a take, so a Ctrl+Alt+C forty seconds after a refused session would
         // erase the only trace of it. This latch is set by the failure paths of this recording
         // and cleared when the next one starts, by nothing else.
-        // A reload that has been waiting for this moment goes in before the status line is
-        // written, so the stop and the reload are one sentence rather than two, one of them gone.
+        // A reload that has been waiting for this moment goes in before the status line is written:
+        // it may have a warning of its own, and that one stands.
         var reloaded = ApplyPendingConfigReload();
 
         if (recordingFailure is { Length: > 0 })
             Warn($"{recordingFailure} - stopped.");
         else if (!IsWarning)
-            Inform(reloaded ? "Stopped. The config changed on disk and was reloaded." : "Stopped.");
+        {
+            // The red band is gone; a line saying that the recording stopped would only repeat it.
+            if (reloaded)
+                Inform("The settings file changed and was reloaded.");
+            else
+                ClearMessage();
+        }
     }
 
-    private async Task StartEngineAsync()
+    /// <summary>
+    /// False when it was stopped again before it was up. The caller must not open the microphone then,
+    /// because whoever did the stopping is done and nobody would close it.
+    /// </summary>
+    private async Task<bool> StartEngineAsync()
     {
         var options = SttSessionOptionsFactory.ForRecording(config, SelectedSttMode);
 
-        engine = engineFactory.Create(SelectedSttMode);
+        var started = engine = engineFactory.Create(SelectedSttMode);
 
-        engine.SegmentCommitted += OnSegmentCommitted;
-        engine.PartialTranscript += OnPartialTranscript;
-        engine.Failed += OnEngineFailed;
+        started.SegmentCommitted += OnSegmentCommitted;
+        started.PartialTranscript += OnPartialTranscript;
+        started.Failed += OnEngineFailed;
 
         EngineStatus = "connecting";
-        await engine.StartAsync(options);
+
+        try
+        {
+            await started.StartAsync(options);
+        }
+        catch (Exception) when (!ReferenceEquals(engine, started))
+        {
+            return false;
+        }
+
+        if (!ReferenceEquals(engine, started))
+            return false;
 
         // Realtime returns from StartAsync once the websocket is up, so "connected" is a fact
         // rather than a guess. Batch holds the audio locally until stop, and says so.
         EngineStatus = SelectedSttMode == SttMode.Realtime ? "connected" : "buffering";
+        return true;
     }
 
-    private async Task SafeStopEngineAsync()
+    /// <summary>
+    /// Closes the backend and waits for its last words. Called again while it is still closing, it is
+    /// the same wait: a command typed right after Stop would otherwise edit a file that the end of the
+    /// dictation has not reached yet, and overwrite it when it does.
+    /// </summary>
+    private Task SafeStopEngineAsync()
     {
-        var current = engine;
-        if (current is null)
-            return;
+        if (engine is { } current)
+        {
+            engine = null;
+            engineClosing = CloseEngineAsync(current);
+        }
 
-        engine = null;
+        return engineClosing;
+    }
 
+    private async Task CloseEngineAsync(ISttEngine current)
+    {
         try
         {
-            await current.StopAsync();
+            engineStop = current.StopAsync();
+            await engineStop;
             EngineStatus = "idle";
         }
         catch (Exception ex)
@@ -922,12 +1111,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Dispatcher.UIThread.Post(DrainSegments);
     }
 
-    private void OnPartialTranscript(string text) =>
-        Dispatcher.UIThread.Post(() =>
-        {
-            PreviewText = text;
-            OnPropertyChanged(nameof(HasPreview));
-        });
+    private void OnPartialTranscript(string text) => Dispatcher.UIThread.Post(() => PreviewText = text);
 
     private void OnEngineFailed(Exception ex) => Dispatcher.UIThread.Post(() =>
     {
@@ -937,11 +1121,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         FailRecording(ex.Message);
     });
 
-    /// <summary>Cheap facts for the status bar; the buffer is the only source that can change.</summary>
+    /// <summary>Cheap facts about the buffer, which is the only source that can change.</summary>
     private void UpdateCounters()
     {
         CharacterCount = editor.Text.Length;
+        OnPropertyChanged(nameof(PageHint));
+        OnPropertyChanged(nameof(FooterTooltip));
         OnPropertyChanged(nameof(CanRestoreRaw));
+        OnPropertyChanged(nameof(ShowsHistory));
+        OnPropertyChanged(nameof(CanCopy));
+        OnPropertyChanged(nameof(IsCopyNext));
     }
 
     /// <summary>
@@ -970,11 +1159,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 continue;
 
             var offset = Math.Clamp(insertOffset, 0, editor.Text.Length);
-            var separator = NeedsSeparator(editor.Text, offset) ? " " : string.Empty;
-            var chunk = separator + text;
+            var chunk = Separated(text, offset);
 
             editor.Insert(offset, chunk);
             insertOffset = offset + chunk.Length;
+
+            foreach (var item in CommandLog)
+                if (item.CanUndo)
+                    item.SaidSince.Add(text);
 
             // After the buffer, never before it: a raw file that cannot be written must not cost
             // the dictation a segment, and a throw here would drop every later one in the queue.
@@ -991,53 +1183,81 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         PreviewText = string.Empty;
-        OnPropertyChanged(nameof(HasPreview));
         OnPropertyChanged(nameof(CanRestoreRaw));
         UpdateCounters();
     }
 
-    private static bool NeedsSeparator(string text, int offset) =>
-        offset > 0 && !char.IsWhiteSpace(text[offset - 1]);
+    /// <summary>With a space in front where the text before it does not end in one.</summary>
+    private string Separated(string text, int offset) =>
+        offset > 0 && !char.IsWhiteSpace(editor.Text[offset - 1]) ? " " + text : text;
+
+    /// <summary>
+    /// The words still being decided on, shown where they are going to land. Drawn by the editor
+    /// and never part of its document: a partial changes under the reader until it is committed.
+    /// </summary>
+    partial void OnPreviewTextChanged(string value)
+    {
+        var offset = Math.Clamp(insertOffset, 0, editor.Text.Length);
+        editor.ShowPartial(offset, value.Length == 0 ? string.Empty : Separated(value, offset));
+
+        OnPropertyChanged(nameof(HasPreview));
+        OnPropertyChanged(nameof(PageHint));
+    }
 
     // ---------------------------------------------------------------- channel 2
 
     /// <summary>
-    /// What both command sources share before there is any command text: pause channel 1, take
-    /// the state machine into Commanding, flush the buffer and open a log entry.
+    /// A command exists from here on: it has its card, it can be cancelled, and no second one gets in.
+    /// Null when there already is one. No await in here, so two sources cannot both pass.
     /// </summary>
-    private async Task<CommandLogItem?> PrepareCommandAsync()
+    private CommandLogItem? ClaimCommand(CommandStatus first)
     {
-        // Claimed before the await below, not after: stopping a realtime backend waits for the
-        // last segment or five seconds, and the hold key and a prebuilt button are separate
-        // paths. Two of them inside that window would start two claude processes on one file.
-        if (commandStarting || !machine.CanStartCommand || document is null || activeCommand is not null)
+        if (!machine.CanStartCommand || document is null || activeCommand is not null)
             return null;
 
+        commandCancellation = new CancellationTokenSource();
+        activeCommand = new CommandLogItem { Status = first };
+        CommandLog.Insert(0, activeCommand);
+
+        CurrentEdit = activeCommand;
+        IsEditCardExpiring = false;
+        editCardExpiry.Stop();
+        IsEditCardOpen = true;
+
+        RefreshActivity();
+        return activeCommand;
+    }
+
+    /// <summary>
+    /// Pauses channel 1 and hands the floor to the command. Stopping a realtime backend waits for the
+    /// last segment or five seconds.
+    /// </summary>
+    /// <param name="keepMicrophone">A spoken command goes on with the microphone the recording had open.</param>
+    private async Task PauseForCommandAsync(bool keepMicrophone)
+    {
         CommandStarting = true;
 
         try
         {
+            if (recordingStart is { } starting)
+                await starting;
+
             if (machine.State == SessionState.Recording)
             {
-                // Channel 1 pauses: stop the mic, close the take so its text lands in the file.
-                capture.Stop();
+                if (!keepMicrophone)
+                {
+                    capture.Stop();
+                    Level = 0;
+                }
+
+                // Its text has to be in the file before Claude reads it.
                 await SafeStopEngineAsync();
                 DrainSegments();
             }
 
-            Level = 0;
             PreviewText = string.Empty;
-            OnPropertyChanged(nameof(HasPreview));
-
-            if (!machine.TryStartCommand())
-                return null;
-
+            machine.TryStartCommand();
             RefreshState();
-            Flush();
-
-            activeCommand = new CommandLogItem();
-            CommandLog.Insert(0, activeCommand);
-            return activeCommand;
         }
         finally
         {
@@ -1050,55 +1270,69 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!machine.CanStartCommand || document is null || activeCommand is not null)
             return;
 
-        // Only a spoken command needs a microphone. A prebuilt one runs without one.
-        if (SelectedDevice is null)
+        // Only a spoken command needs a microphone. A typed one runs without one.
+        if (SelectedDevice is not { } device)
         {
             Warn("Pick a microphone first.");
             return;
         }
 
-        commandReleasedEarly = false;
-
-        var entry = await PrepareCommandAsync();
-        if (entry is null)
+        if (ClaimCommand(CommandStatus.Recording) is not { } entry)
             return;
 
         spokenCommand = entry;
-        commandClip = new MemoryStream();
+        commandReleasedEarly = false;
+
+        // From this moment on, not from when the recording has been paused: that can take seconds, and
+        // the words are being said now.
+        lock (clipGate)
+            commandClip = new MemoryStream();
         capturingCommandClip = true;
 
         try
         {
-            capture.Start(SelectedDevice.Id);
+            if (!capture.IsCapturing)
+                capture.Start(device.Id);
+
+            await PauseForCommandAsync(keepMicrophone: true);
+
+            if (commandCancellation is { IsCancellationRequested: true })
+            {
+                capture.Stop();
+                await AbandonCommandAsync(entry);
+                return;
+            }
+
+            // The hold ended during the pause, when there was nothing to hand the clip to yet.
+            if (commandReleasedEarly)
+            {
+                commandReleasedEarly = false;
+                await EndCommandAsync();
+            }
         }
         catch (Exception ex)
         {
             capturingCommandClip = false;
             FailCommand($"Microphone unavailable: {ex.Message}");
-            return;
-        }
-
-        // The hold ended while channel 1 was still being paused, so the release had nothing to
-        // act on yet. Honour it now rather than leaving the session in Commanding.
-        if (commandReleasedEarly)
-        {
-            commandReleasedEarly = false;
-            await EndCommandAsync();
         }
     }
 
     private async Task EndCommandAsync()
     {
-        if (commandStarting)
-        {
-            // The hold ended before the command finished starting; PrepareCommandAsync hands over
-            // as soon as it has an entry.
-            commandReleasedEarly = true;
-            return;
-        }
-
         if (spokenCommand is null || activeCommand is null || document is null)
             return;
+
+        if (commandStarting)
+        {
+            // The hold ended while channel 1 is still being paused. What was said in it is in the clip;
+            // BeginCommandAsync goes on with it when the pause is over.
+            commandReleasedEarly = true;
+            capturingCommandClip = false;
+            capture.Stop();
+            Level = 0;
+            activeCommand.Status = CommandStatus.Transcribing;
+            return;
+        }
 
         var entry = activeCommand;
         spokenCommand = null;
@@ -1115,21 +1349,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         if (clip is null || clip.Length == 0)
         {
-            FailCommand("Nothing recorded - hold the command key while speaking.");
+            FailCommand("Nothing was recorded. Hold the button for as long as you speak.");
             return;
         }
 
+        var cancellation = commandCancellation?.Token ?? CancellationToken.None;
         entry.Status = CommandStatus.Transcribing;
 
         string commandText;
         try
         {
             var transcriber = engineFactory.CreateClipTranscriber();
-            commandText = await transcriber.TranscribeAsync(clip.ToArray(), SttSessionOptionsFactory.ForCommandClip(config));
+            commandText = await transcriber.TranscribeAsync(
+                clip.ToArray(), SttSessionOptionsFactory.ForCommandClip(config), cancellation);
+        }
+        catch (Exception) when (cancellation.IsCancellationRequested)
+        {
+            await AbandonCommandAsync(entry);
+            return;
         }
         catch (Exception ex)
         {
-            FailCommand($"Command transcription failed: {ex.Message}");
+            FailCommand($"Your command could not be transcribed: {ex.Message}");
             return;
         }
         finally
@@ -1141,19 +1382,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         commandText = postProcessor.Apply(commandText).Trim();
         if (commandText.Length == 0)
         {
-            FailCommand("Command was empty.");
+            FailCommand("No words were heard in that command.");
             return;
         }
 
-        await RunCommandAsync(entry, commandText);
+        await RunCommandAsync(entry, commandText, commandText);
     }
 
     /// <summary>
     /// The other half both sources share: snapshot, hand the text to <c>claude -p</c>, reload the
-    /// file it edited. A prebuilt command differs from a spoken one only in where the text came
+    /// file it edited. A typed command differs from a spoken one only in where the text came
     /// from, so everything after that point is identical by construction.
     /// </summary>
-    private async Task RunCommandAsync(CommandLogItem entry, string commandText)
+    /// <param name="commandText">What the user said or typed; the history and the undo name it.</param>
+    /// <param name="instruction">What Claude gets, which for a skill is a good deal longer.</param>
+    private async Task RunCommandAsync(CommandLogItem entry, string commandText, string instruction)
     {
         if (document is null)
         {
@@ -1162,102 +1405,201 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         entry.CommandText = commandText;
+
+        // Called off while channel 1 was being paused, or between the words and this.
+        var cancellation = commandCancellation?.Token ?? CancellationToken.None;
+        if (cancellation.IsCancellationRequested)
+        {
+            await AbandonCommandAsync(entry);
+            return;
+        }
+
         entry.Engine = config.Claude.Describe();  // replaced below by whatever actually answered
         entry.Status = CommandStatus.Running;
-        Inform("Claude is working...");
+        ClearCommandWarning();
 
         CommandResult result;
         try
         {
-            // Inside the try: a failing Flush or snapshot would otherwise throw out of a
-            // RelayCommand and leave the session in Commanding with a read-only editor.
+            // Claude reads the file, not the window. One that cannot be written holds something older
+            // than what the user is looking at, and editing that would bring it back.
             Flush();
-            snapshots.Push(editor.Text, commandText);
-            OnPropertyChanged(nameof(CanRevert));
-
-            result = await claudeRunner.RunAsync(commandText, document.MarkdownPath);
         }
         catch (Exception ex)
         {
-            FailCommand($"claude failed: {ex.Message}");
+            FailCommand($"The dictation file could not be written: {ex.Message}");
             return;
         }
 
-        entry.Duration = $"{result.Duration.TotalSeconds:0.0}s";
-        entry.Response = result.Summary;
+        try
+        {
+            result = await claudeRunner.RunAsync(instruction, document.MarkdownPath, cancellation);
+        }
+        catch (Exception) when (cancellation.IsCancellationRequested)
+        {
+            await AbandonCommandAsync(entry);
+            return;
+        }
+        catch (Exception ex)
+        {
+            FailCommand($"Claude could not run: {ex.Message}");
+            return;
+        }
+
+        entry.Duration = $"{result.Duration.TotalSeconds:0} s";
         entry.Engine = result.Model is { Length: > 0 }
             ? $"{result.Model} / {config.Claude.ResolveEffort()} effort"
             : config.Claude.Describe();
-        entry.Status = result.Success ? CommandStatus.Succeeded : CommandStatus.Failed;
 
-        if (result.Success)
+        if (!result.Success)
         {
-            try
-            {
-                // claude edited the file; the file is now the truth, so reload it into the buffer.
-                var before = editor.Text;
-                var reloaded = document.Read();
-                editor.Text = reloaded;
-                insertOffset = reloaded.Length;
-                UpdateCounters();
+            FailCommand(result.Summary);
+            return;
+        }
 
-                // A run that asked a question, or decided there was nothing to do, still returns
-                // success and a sentence. Reporting that as "done" makes a no-op look like work.
-                if (string.Equals(before, reloaded, StringComparison.Ordinal))
-                {
-                    entry.Status = CommandStatus.Failed;
-                    entry.Response = $"No change made. {result.Summary}";
-                    activeCommand = null;
-                    spokenCommand = null;
-                    await FinishCommandAsync();
-                    Warn("Command changed nothing.");
-                    return;
-                }
-            }
-            catch (Exception ex)
+        try
+        {
+            // claude edited the file; the file is now the truth, so reload it into the buffer. The
+            // editor was locked throughout, so what it holds is what the edit started from.
+            var before = editor.Text;
+            var reloaded = document.Read();
+            entry.Response = result.Summary;
+
+            // A run that asked a question, or decided there was nothing to do, still returns
+            // success and a sentence. Reporting that as "done" makes a no-op look like work, and an
+            // undo for it would stand in front of the one that was meant.
+            if (string.Equals(before, reloaded, StringComparison.Ordinal))
             {
-                FailCommand($"Could not read the file back: {ex.Message}");
+                entry.Status = CommandStatus.Unchanged;
+            }
+            else
+            {
+                editor.Text = reloaded;
+                // A recording that was paused for this goes on where the text now ends. One whose text
+                // did not change goes on where it was.
+                insertOffset = reloaded.Length;
+                entry.TextAfter = reloaded;
+                entry.Status = CommandStatus.Succeeded;
+                snapshots.Push(before, commandText);
+                UpdateCounters();
+            }
+        }
+        catch (Exception ex)
+        {
+            FailCommand($"The edited file could not be read back: {ex.Message}");
+            return;
+        }
+
+        ReleaseCommand();
+        RefreshUndo();
+
+        // The card carries the summary and the undo; saying it a second time below would only make
+        // the window look busy.
+        await FinishCommandAsync();
+        ExpireEditCard();
+    }
+
+    /// <summary>
+    /// The edit did not happen. Said in the card, where the user has been watching it, and left there:
+    /// unlike a change, this wants an answer. The words that were asked go back into the field, typed
+    /// or spoken, so that trying again is one press of Enter.
+    /// </summary>
+    private void FailCommand(string message)
+    {
+        if (activeCommand is { } entry)
+        {
+            entry.Response = AsSentence(message) + (entry.Status == CommandStatus.Running ? " Your text is unchanged." : string.Empty);
+            entry.Status = CommandStatus.Failed;
+            Composer.PutBack(entry.CommandText);
+        }
+
+        ReleaseCommand();
+        TryFlush();
+
+        // The history shows the same line.
+        if (IsHistoryOpen)
+            CloseEditCard();
+
+        _ = FinishCommandAsync();
+    }
+
+    private static string AsSentence(string message)
+    {
+        var text = message.Trim();
+        if (text.Length == 0)
+            return "Claude failed and gave no reason.";
+
+        return text[^1] is '.' or '!' or '?' ? text : text + ".";
+    }
+
+    /// <summary>Called off. Nothing to report, so nothing stays on the screen except the words, to be used again.</summary>
+    private async Task AbandonCommandAsync(CommandLogItem entry)
+    {
+        entry.Status = CommandStatus.Cancelled;
+        Composer.PutBack(entry.CommandText);
+
+        ReleaseCommand();
+        CloseEditCard();
+        // A claude that was stopped may have been half way through the file. The window shows what the
+        // user has, so that is what the file has to say.
+        TryFlush();
+
+        await FinishCommandAsync();
+    }
+
+    private void ReleaseCommand()
+    {
+        activeCommand = null;
+        spokenCommand = null;
+        commandReleasedEarly = false;
+        capturingCommandClip = false;
+        ClearCommandWarning();
+        commandCancellation?.Dispose();
+        commandCancellation = null;
+        RefreshActivity();
+    }
+
+    /// <summary>
+    /// The way out of a command, at any point of it: while it is being spoken, transcribed or carried
+    /// out. Without one a misunderstood sentence locks the window for as long as the timeout allows.
+    /// </summary>
+    [RelayCommand]
+    private async Task CancelEditAsync()
+    {
+        if (activeCommand is not { } entry || commandCancellation is not { IsCancellationRequested: false } cancellation)
+            return;
+
+        if (entry.Status == CommandStatus.Recording)
+        {
+            // Still held down: the release that follows finds no command that is its own.
+            capturingCommandClip = false;
+            capture.Stop();
+            Level = 0;
+            lock (clipGate)
+            {
+                commandClip?.Dispose();
+                commandClip = null;
+            }
+
+            if (!commandStarting)
+            {
+                await AbandonCommandAsync(entry);
                 return;
             }
         }
 
-        activeCommand = null;
-        spokenCommand = null;
-
-        if (result.Success)
+        // Whoever is waiting picks it up: the pause, the transcriber or Claude. Only the pause lets the
+        // user wait for it, so what can be taken off the screen at once is.
+        cancellation.Cancel();
+        if (commandStarting)
         {
-            await FinishCommandAsync();
-            Inform(result.Summary);
-        }
-        else
-        {
-            // Order matters: FinishCommandAsync ends a resumed recording with "Recording
-            // resumed.", which would erase the failure if it ran after the warning.
-            await FinishCommandAsync();
-            Warn($"Command failed: {result.Summary}");
+            entry.Status = CommandStatus.Cancelled;
+            CloseEditCard();
         }
     }
 
-    private void FailCommand(string message)
-    {
-        if (activeCommand is not null)
-        {
-            activeCommand.Status = CommandStatus.Failed;
-            activeCommand.Response = message;
-            if (activeCommand.CommandText == "(listening...)")
-                activeCommand.CommandText = "(no command)";
-        }
-
-        activeCommand = null;
-        spokenCommand = null;
-
-        // The warning goes up after the resume, for the same reason.
-        _ = FinishCommandAsync().ContinueWith(
-            _ => Warn(message),
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.FromCurrentSynchronizationContext());
-    }
+    /// <summary>Lives as long as the command; <see cref="CancelEditAsync"/> pulls it.</summary>
+    private CancellationTokenSource? commandCancellation;
 
     private async Task FinishCommandAsync()
     {
@@ -1278,15 +1620,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            // Channel 1 resumes where the text now ends.
             try
             {
-                insertOffset = editor.Text.Length;
-                await StartEngineAsync();
+                // Stopped while it was reconnecting: that stop has closed everything there was.
+                if (!await StartEngineAsync())
+                    return;
+
                 if (SelectedDevice is not null)
                     capture.Start(SelectedDevice.Id);
 
-                Inform("Recording resumed.");
+                if (!IsWarning)
+                    Inform("Recording resumed.");
             }
             catch (Exception ex)
             {
@@ -1307,25 +1651,147 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         // Refused unless the session actually came to rest, so a resumed recording keeps it waiting.
         if (ApplyPendingConfigReload() && !IsWarning)
-            Inform("Config changed on disk - reloaded.");
+            Inform("The settings file changed and was reloaded.");
     }
 
-    [RelayCommand]
-    private async Task RunPrebuiltAsync(PrebuiltCommand? prebuilt)
+    /// <summary>
+    /// What the command field holds: an instruction as typed, or "/name" with whatever follows it.
+    /// </summary>
+    private async Task RunTypedAsync(string input, Action accepted)
     {
-        if (prebuilt is null || string.IsNullOrWhiteSpace(prebuilt.Text))
-            return;
+        var instruction = input;
 
-        var entry = await PrepareCommandAsync();
-        if (entry is null)
+        if (input.StartsWith('/'))
         {
-            Warn("Busy - wait for the running command to finish.");
+            var end = input.TakeWhile(c => !char.IsWhiteSpace(c)).Count();
+            var name = input[1..end];
+
+            var command = skills.List().FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (command is null)
+            {
+                WarnAboutCommand($"There is no /{name}. Type / to see what there is.");
+                return;
+            }
+
+            try
+            {
+                instruction = command.Compose(input[end..]);
+            }
+            catch (Exception ex)
+            {
+                WarnAboutCommand($"/{name} could not be read: {ex.Message}");
+                return;
+            }
+        }
+
+        if (ClaimCommand(CommandStatus.Running) is not { } entry)
+        {
+            WarnAboutCommand("Claude is still busy with the last command. Yours stays in the field.");
             return;
         }
 
-        entry.Source = prebuilt.Label;
-        spokenCommand = null;
-        await RunCommandAsync(entry, prebuilt.Text.Trim());
+        // Taken from the field before the wait below, so that what is typed during it stays.
+        entry.CommandText = input;
+        accepted();
+
+        await PauseForCommandAsync(keepMicrophone: false);
+        await RunCommandAsync(entry, input, instruction);
+    }
+
+    // ---------------------------------------------------------------- the card and the history
+
+    public bool HasHistory => CommandLog.Count > 0;
+
+    /// <summary>Whether there is anything behind the button: an edit, or an original that differs from the page.</summary>
+    public bool ShowsHistory => HasHistory || CanRestoreRaw || IsHistoryOpen;
+
+    partial void OnIsHistoryOpenChanged(bool value) => OnPropertyChanged(nameof(ShowsHistory));
+
+    /// <summary>Undo takes the newest edit still standing; its row is the one that offers it.</summary>
+    private void RefreshUndo()
+    {
+        var next = CanRevert ? CommandLog.FirstOrDefault(item => item.CanUndo) : null;
+        foreach (var item in CommandLog)
+            item.IsNextUndo = ReferenceEquals(item, next);
+
+        OnPropertyChanged(nameof(CanRevert));
+    }
+
+    [RelayCommand]
+    private void ToggleHistory()
+    {
+        IsHistoryOpen = !IsHistoryOpen;
+        if (IsHistoryOpen && CurrentEdit is not { IsBusy: true })
+            CloseEditCard();
+    }
+
+    /// <summary>Whether anybody can see the card at all, and whether the pointer is on it.</summary>
+    private bool windowIsActive = true;
+    private bool pointerIsOnCard;
+
+    /// <summary>Said and done. A failure is not: it stays until it is dismissed or the next thing starts.</summary>
+    private bool CardIsDone => IsEditCardOpen && CurrentEdit is { IsBusy: false, IsFailed: false };
+
+    /// <summary>
+    /// The edit is done and has been said. The card stays for a moment, with its undo, and leaves by
+    /// itself. Claude takes long enough to go back to the terminal, and an undo that ran out over
+    /// there was never offered: the clock runs only while the window is in front, and not while the
+    /// pointer is on the card.
+    /// </summary>
+    private void ExpireEditCard()
+    {
+        if (!CardIsDone)
+            return;
+
+        // The history shows the same line with the same undo.
+        if (IsHistoryOpen)
+        {
+            CloseEditCard();
+            return;
+        }
+
+        IsEditCardExpiring = windowIsActive && !pointerIsOnCard;
+        if (IsEditCardExpiring)
+            editCardExpiry.Restart();
+        else
+            editCardExpiry.Stop();
+    }
+
+    /// <summary>The window came to the front, or left it.</summary>
+    public void WindowActivated(bool active)
+    {
+        windowIsActive = active;
+
+        // Once running it runs on: leaving after having seen it is an answer too.
+        if (active && !IsEditCardExpiring)
+            ExpireEditCard();
+    }
+
+    /// <summary>The pointer is on the card: somebody is reading it, or on the way to Undo.</summary>
+    public void HoldEditCard(bool held)
+    {
+        pointerIsOnCard = held;
+        ExpireEditCard();
+    }
+
+    [RelayCommand]
+    private void CloseEditCard()
+    {
+        editCardExpiry.Stop();
+        IsEditCardExpiring = false;
+        IsEditCardOpen = false;
+
+        // The next card meets the pointer anew; a leave that was never reported would hold it forever.
+        pointerIsOnCard = false;
+    }
+
+    /// <summary>Once a second while a take or an edit is running.</summary>
+    private void Tick()
+    {
+        OnPropertyChanged(nameof(RecordingTime));
+
+        if (activeCommand is { Status: CommandStatus.Running } running)
+            running.Duration = $"{(DateTimeOffset.Now - running.StartedAt).TotalSeconds:0} s";
     }
 
     /// <summary>
@@ -1335,53 +1801,77 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void RestoreRaw()
     {
-        if (document is null || !CanRestoreRaw)
+        if (document is null || IsBusy || !CanRestoreRaw)
             return;
 
-        const string label = "Restore the raw dictation";
+        const string label = "Back to the original dictation";
         snapshots.Push(editor.Text, label);
 
         var raw = document.RawText;
         editor.Text = raw;
-        document.Flush(raw);
         insertOffset = raw.Length;
+        TryFlush();
 
-        // Source stays empty: that slot names the prebuilt button that fired, and this never went
-        // anywhere near Claude.
         CommandLog.Insert(0, new CommandLogItem
         {
             CommandText = label,
             Status = CommandStatus.Succeeded,
-            Response = "The buffer is what speech-to-text produced again. Revert brings the previous text back.",
+            Response = "The text is what you said again, before any edit.",
+            TextAfter = raw,
         });
 
-        OnPropertyChanged(nameof(CanRevert));
+        IsHistoryOpen = false;
+        RefreshUndo();
         OnPropertyChanged(nameof(CanRestoreRaw));
-        Inform("Raw dictation restored.");
+        if (!IsWarning)
+            Inform("Original dictation restored.");
     }
 
     [RelayCommand]
     private void RevertLastCommand()
     {
-        if (document is null || machine.State == SessionState.Commanding)
+        if (document is null || activeCommand is not null)
             return;
 
         if (!snapshots.TryPop(out var snapshot))
         {
-            Inform("Nothing to revert.");
+            Inform("Nothing to undo.");
             return;
         }
 
-        editor.Text = snapshot.Content;
-        document.Flush(snapshot.Content);
-        insertOffset = snapshot.Content.Length;
-
         var entry = CommandLog.FirstOrDefault(item => item.CommandText == snapshot.Label && item.Status == CommandStatus.Succeeded);
+
+        var restored = entry?.TextAfter is { } after ? EditUndo.Apply(snapshot.Content, after, editor.Text) : snapshot.Content;
+        var note = string.Empty;
+
+        // Spoken or typed into the middle of what the edit wrote. What was typed there was about the
+        // edit and goes with it. What was said was not, and has no other place left than the end.
+        if (restored is null && editor.Text != snapshot.Content)
+            note = ". What you typed since went with it; Ctrl+Z brings it back.";
+
+        if (restored is null)
+        {
+            restored = snapshot.Content;
+            foreach (var said in entry!.SaidSince)
+                restored += (restored.Length > 0 && !char.IsWhiteSpace(restored[^1]) ? " " : string.Empty) + said;
+
+            if (entry.SaidSince.Count > 0)
+                note = ". What you said since is at the end.";
+        }
+
+        editor.Text = restored;
+        insertOffset = restored.Length;
+        TryFlush();
+
         if (entry is not null)
             entry.Status = CommandStatus.Reverted;
 
-        OnPropertyChanged(nameof(CanRevert));
-        Inform($"Reverted: {snapshot.Label}");
+        CloseEditCard();
+        IsHistoryOpen = false;
+        RefreshUndo();
+        OnPropertyChanged(nameof(CanRestoreRaw));
+        if (!IsWarning)
+            Inform($"Undone: {snapshot.Label}{note}");
     }
 
     // ---------------------------------------------------------------- output
@@ -1393,28 +1883,70 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // have been written straight over the edit claude was making to the same file.
         if (machine.State == SessionState.Commanding)
         {
-            Warn("Claude is editing the file - wait for the command to finish.");
+            WarnAboutCommand("Claude is editing the text. Wait for it to finish, or cancel it.");
             return;
         }
 
-        await CopyToClipboardAsync(announce: true);
+        TryFlush();
+
+        // Nothing but the note on the clipboard would replace whatever was on it with noise.
+        if (string.IsNullOrWhiteSpace(editor.Text))
+        {
+            Inform("Nothing to copy yet.");
+            return;
+        }
+
+        var text = CopiesNote ? $"{config.Copy.ResolveNote()}\n\n{editor.Text}" : editor.Text;
+        if (!await editor.CopyToClipboardAsync(text))
+        {
+            Warn("Another program is holding the clipboard. Try Copy again.");
+            return;
+        }
+
+        JustCopied = true;
+        copiedExpiry.Restart();
+        if (!IsWarning)
+            Inform(CopiesNote ? "Copied, with the dictation note" : "Copied");
     }
 
-    private async Task CopyToClipboardAsync(bool announce)
-    {
-        Flush();
-
-        var copied = await editor.CopyToClipboardAsync(editor.Text);
-        if (announce)
-            Inform(copied ? "Copied to the clipboard." : "Clipboard unavailable.");
-    }
+    partial void OnJustCopiedChanged(bool value) => OnPropertyChanged(nameof(CopyButtonText));
 
     /// <summary>Writes the in-memory buffer to the file. Called on every state change and on copy.</summary>
     private void Flush() => document?.Flush(editor.Text);
 
+    /// <summary>
+    /// For everything that goes on without the file: a sync client or a virus scanner holds it for a
+    /// moment, and the text is still in the window. The next write catches up.
+    /// </summary>
+    private void TryFlush()
+    {
+        try
+        {
+            Flush();
+        }
+        catch (Exception ex)
+        {
+            Warn($"The dictation file could not be written: {ex.Message}");
+        }
+    }
+
     // ---------------------------------------------------------------- devices, config, state
 
-    [RelayCommand]
+    /// <summary>
+    /// The picker is opening. Brings the list up to date around the selection, so a headset that
+    /// was plugged in a moment ago is simply there. Says nothing: the list is the answer.
+    /// </summary>
+    public void RescanDevices()
+    {
+        var present = deviceEnumerator.GetCaptureDevices();
+
+        foreach (var gone in Devices.Except(present).ToList())
+            Devices.Remove(gone);
+
+        foreach (var added in present.Except(Devices).ToList())
+            Devices.Add(added);
+    }
+
     private void RefreshDevices()
     {
         Devices.Clear();
@@ -1434,7 +1966,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         else if (!string.IsNullOrEmpty(config.MicrophoneDeviceId))
             Warn($"Configured microphone '{config.MicrophoneDeviceName}' is gone - pick another one.");
         else
-            Inform("Pick a microphone to start.");
+            Warn("Pick a microphone to start.");
     }
 
     [RelayCommand]
@@ -1442,220 +1974,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         try
         {
-            // Saved first so the file holds what the window holds - but never over a file that has
-            // moved on. Another window's change may be sitting in configReloadPending, and writing
-            // this window's older copy over it is the last-writer-wins the watcher exists to end.
-            if (!configStore.ChangedOnDisk())
+            // There has to be a file to open. Every setting is written the moment it is changed, so one
+            // that is there is left alone - above all one that could not be read and is being opened
+            // to be repaired.
+            if (!File.Exists(configStore.ConfigPath))
                 configStore.Save(config);
 
             using var _ = Process.Start(new ProcessStartInfo(configStore.ConfigPath) { UseShellExecute = true });
         }
         catch (Exception ex)
         {
-            Warn($"Could not open the config: {ex.Message}");
+            Warn($"The settings file could not be opened: {ex.Message}");
         }
-    }
-
-    /// <summary>
-    /// Opens the prompt folder in the file manager. A feature whose whole point is "these are your
-    /// files" needs a way to reach them that is not a path in a README. Seeds first, so clicking it
-    /// while the prompts are missing writes them rather than opening an empty folder.
-    /// </summary>
-    [RelayCommand]
-    private void OpenPrompts()
-    {
-        if (!SeedPrompts())
-            return;
-
-        try
-        {
-            using var _ = Process.Start(new ProcessStartInfo(prompts.Directory) { UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            Warn($"Could not open the prompts folder: {ex.Message}");
-        }
-    }
-
-    /// <summary>True when there is at least one prompt file to have migrated into.</summary>
-    private bool HoldsAnyPrompt()
-    {
-        try
-        {
-            return Directory.EnumerateFiles(prompts.Directory, "*.md").Any();
-        }
-        catch (Exception)
-        {
-            // Gone or unreadable. Not something to drop somebody's only copy over.
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Writes the prompt files if that has not happened yet. False when it could not: either the
-    /// writing failed, or this session is running on a config that did not parse and seeding it
-    /// would save those defaults over the user's file.
-    /// </summary>
-    private bool SeedPrompts()
-    {
-        if (PromptSeeding.HasRun(prompts.Directory))
-        {
-            // The prompts are files, but the save that was meant to drop the key did not land -
-            // a read-only config, or another window that got there first. Left alone, the entries
-            // would be written back on every later save and would come back as buttons the next
-            // time somebody deletes the folder.
-            //
-            // The marker alone is not licence to drop them. It says the files were written once,
-            // not that they are there now: a sync client or a partial restore can bring back the
-            // small marker without the larger files, and clearing the key over that would delete
-            // the only remaining copy of what the user wrote. SeedIfMissing earns the right to
-            // clear it by putting every entry on disk; here it has to be checked.
-            if (config.PrebuiltCommands is { } stale && (stale.Count == 0 || HoldsAnyPrompt()))
-            {
-                config.PrebuiltCommands = null;
-                TrySaveConfig();
-            }
-
-            return true;
-        }
-
-
-        if (configBroken)
-        {
-            Warn("config.json could not be read, so the prompt files are not written yet. Fix it, then reload.");
-            return false;
-        }
-
-        try
-        {
-            if (PromptSeeding.SeedIfMissing(prompts, config))
-                TrySaveConfig();
-
-            // The folder may not have been there a moment ago, and a watcher pointed at a
-            // directory that does not exist watches nothing and never recovers.
-            ArmPromptWatcher();
-
-            RefreshPrebuiltCommands();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            promptSeedingFailure = $"Could not write the prompt files: {ex.Message}";
-            Warn(promptSeedingFailure);
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Points a watcher at the prompt folder, replacing any earlier one. A FileSystemWatcher over
-    /// a directory that does not exist watches nothing and never recovers, so the one that was
-    /// built before the folder existed has to be replaced once it does.
-    /// </summary>
-    private void ArmPromptWatcher()
-    {
-        // A reload can reach this from a command that finishes after the window was closed.
-        if (disposed)
-            return;
-
-        promptWatcher?.Dispose();
-        promptWatcher = fileWatcherFactory(
-            prompts.Directory,
-            "*.md",
-            () => Dispatcher.UIThread.Post(OnPromptsChanged));
-    }
-
-    /// <summary>
-    /// Rebuilds the command buttons from the prompt files. Does nothing at all when they have not
-    /// changed: one save raises several events, and replacing the collection would flicker the
-    /// buttons for no reason.
-    /// </summary>
-    private void RefreshPrebuiltCommands()
-    {
-        var loaded = prompts.Load();
-
-        var unchanged = loaded.Prompts.Count == PrebuiltCommands.Count
-            && loaded.Prompts.Zip(PrebuiltCommands).All(pair =>
-                pair.First.Label == pair.Second.Label && pair.First.Text == pair.Second.Text);
-
-        if (!unchanged)
-        {
-            PrebuiltCommands.Clear();
-            foreach (var prompt in loaded.Prompts)
-                PrebuiltCommands.Add(new PrebuiltCommand { Label = prompt.Label, Text = prompt.Text });
-
-            OnPropertyChanged(nameof(HasPrebuiltCommands));
-        }
-
-        // A file that holds no prompt costs its button and nothing else, but it costs it silently -
-        // and a button that is simply not there is indistinguishable from one never written. Said
-        // when the set changes, not while it stays the same: this runs at the end of every take.
-        var skipped = loaded.Skipped.Select(s => $"{Path.GetFileName(s.Path)} {s.Reason}").ToArray();
-        var changedSet = !skipped.SequenceEqual(skippedPrompts, StringComparer.Ordinal);
-        var hadSkipped = skippedPrompts.Length > 0;
-        skippedPrompts = skipped;
-
-        if (!changedSet)
-            return;
-
-        var previousSkipWarning = lastSkipWarning;
-
-        if (skipped.Length > 0)
-        {
-            lastSkipWarning = skipped.Length == 1
-                ? $"{skipped[0]} and has no button."
-                : $"{skipped.Length} prompt files have no button: {string.Join(", ", skipped)}.";
-
-            // Never over a warning that is already up. This fires from a watcher, at any moment,
-            // and a prompt file without a prompt is worth less than a config that cannot be read -
-            // which is the line that keeps its reader from walking into the loss it describes.
-            if (!IsWarning || StatusMessage == previousSkipWarning)
-                Warn(lastSkipWarning);
-        }
-        else if (hadSkipped && StatusMessage == previousSkipWarning)
-            // The warning names files. Leaving it up after they were fixed or deleted would point
-            // at files that are not there any more - but only this line gets replaced. Informing
-            // blind would clear IsWarning over a broken config or a missing API key, which are the
-            // two things the window most needs to keep saying.
-            Inform("Every prompt file reads now.");
-    }
-
-    /// <summary>
-    /// A prompt file was written, renamed or deleted - by an editor, or by another window. Public
-    /// for the same reason as OnConfigFileChanged: the watcher only says that something happened.
-    /// </summary>
-    public void OnPromptsChanged()
-    {
-        if (promptWatcher is null)
-            return;
-
-        // No IsBusy guard, unlike the config: a running prebuilt command holds its own
-        // PrebuiltCommand instance, taken when the button was clicked, so rebuilding the row
-        // cannot change the text that is already on its way to claude. The buttons are allowed to
-        // follow the files immediately.
-        RefreshPrebuiltCommands();
-    }
-
-    [RelayCommand]
-    private void ReloadConfig()
-    {
-        // Applying the hotkeys restarts the service, which unhooks the hold key under a running
-        // hold - and swapping the config under a running claude call is no better.
-        if (commandStarting || activeCommand is not null)
-        {
-            Warn("Busy - wait for the running command to finish before reloading the config.");
-            return;
-        }
-
-        if (!LoadConfigFromDisk())
-        {
-            Warn("config.json could not be read - nothing was changed, the file is yours to fix.");
-            return;
-        }
-
-        // RefreshDevices may have warned that the configured microphone is gone; that outranks
-        // the news that the config was read.
-        if (!IsWarning)
-            Inform("Config reloaded.");
     }
 
     /// <summary>
@@ -1675,6 +2005,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return false;
         }
 
+        // The warning about the broken file has been answered. Taken down before anything below gets
+        // to raise one of its own.
+        if (configBroken)
+            IsWarning = false;
+
         configBroken = false;
 
         config = loaded.Config;
@@ -1693,11 +2028,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ApplyHotkeys();
         RefreshDevices();
 
-        // The seeding is retried here, not only on start: a config that did not parse skips it,
-        // and the reload button is how that config gets repaired without a restart.
-        SeedPrompts();
-
-        RefreshPrebuiltCommands();
+        OnPropertyChanged(nameof(CopiesNote));
+        OnPropertyChanged(nameof(CopyNoteTooltip));
+        OnPropertyChanged(nameof(CopyButtonTooltip));
         suppressConfigSave = false;
 
         // The switch is a privacy control, and this path installs or removes a system-wide keyboard
@@ -1707,22 +2040,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // itself is the half that had better not be silent.
         if (hotkeysBefore != HotkeysEnabled)
             Warn(HotkeysEnabled
-                ? "Config changed: the global hotkeys are on. The chords work while another window has focus."
-                : "Config changed: the global hotkeys are off. Nothing outside this window can start a recording.");
+                ? "The settings file turned the global hotkeys on. They work while another window has focus."
+                : "The settings file turned the global hotkeys off. Nothing outside this window can start a recording.");
 
         return true;
     }
 
     partial void OnSelectedDeviceChanged(AudioDeviceInfo? value)
     {
-        OnPropertyChanged(nameof(MicrophoneLabel));
+        OnPropertyChanged(nameof(MicrophoneTooltip));
 
         if (suppressConfigSave || value is null)
             return;
 
-        config.MicrophoneDeviceId = value.Id;
-        config.MicrophoneDeviceName = value.Name;
-        TrySaveConfig();
+        SaveSetting(c =>
+        {
+            c.MicrophoneDeviceId = value.Id;
+            c.MicrophoneDeviceName = value.Name;
+        });
     }
 
     /// <summary>Rebuilds the picker from the config and selects what the config names. Callers suppress saving.</summary>
@@ -1746,50 +2081,106 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedLanguageChanged(string? value)
     {
-        OnPropertyChanged(nameof(SttStatusText));
-
         // Rebuilding the list pushes a null through the binding; that is not a choice.
         if (suppressConfigSave || value is null)
             return;
 
-        config.Stt.LanguageCode = IsAutoLanguage(value) ? null : value.Trim();
-        TrySaveConfig();
+        SaveSetting(c => c.Stt.LanguageCode = IsAutoLanguage(value) ? null : value.Trim());
     }
 
     /// <summary>
-    /// A setting that cannot be persisted still applies to this session; the user is told rather
-    /// than crashed. The config folder being read-only or locked is rare, and not worth the app.
+    /// Applies one setting to this session and to the file. One that cannot be persisted still applies
+    /// here; the user is told rather than crashed.
+    ///
+    /// The change and not the config, because the file may have moved on: edited by hand or by another
+    /// window while this one is busy and the reload has to wait. Writing this window's copy over it
+    /// would undo that edit without anybody having seen it.
     /// </summary>
-    private void TrySaveConfig()
+    private void SaveSetting(Action<MumblrConfig> change)
     {
+        change(config);
+
         try
         {
+            // Pending counts as moved on: this window has read the change, perhaps even written on top of
+            // it, but still runs on what it had before.
+            if (File.Exists(configStore.ConfigPath) && (configBroken || configReloadPending || configStore.ChangedOnDisk()))
+            {
+                var theirs = configStore.LoadDetailed();
+                if (theirs.Broken)
+                {
+                    configBroken = true;
+                    Warn("Applied for now, but not saved: the settings file could not be read. " + FixTheFile);
+                    return;
+                }
+
+                change(theirs.Config);
+                configStore.Save(theirs.Config);
+
+                // Written here, so the watcher takes it for this window's own. Not from inside a
+                // picker's change either: the reload rebuilds the list it is choosing from.
+                configReloadPending = true;
+                Dispatcher.UIThread.Post(() => ApplyPendingConfigReload());
+                return;
+            }
+
             configStore.Save(config);
+
+            // It was broken and has been deleted. There is a good one again.
+            if (configBroken)
+                IsWarning = false;
+            configBroken = false;
         }
         catch (Exception ex)
         {
-            Warn($"Applied, but the config could not be saved: {ex.Message}");
+            Warn($"Applied for now, but the settings file could not be saved: {ex.Message}");
         }
     }
 
     partial void OnSelectedSttModeChanged(SttMode value)
     {
-        OnPropertyChanged(nameof(SttStatusText));
+        OnPropertyChanged(nameof(PageHint));
 
         if (suppressConfigSave)
             return;
 
-        config.SttMode = value;
-        TrySaveConfig();
+        SaveSetting(c => c.SttMode = value);
     }
-
-    partial void OnPreviewTextChanged(string value) => OnPropertyChanged(nameof(HasPreview));
 
     partial void OnIsRecordingChanged(bool value)
     {
         OnPropertyChanged(nameof(RecordButtonText));
         OnPropertyChanged(nameof(RecordButtonTooltip));
+        OnPropertyChanged(nameof(PageHint));
     }
+
+    partial void OnIsCommandingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(PageHint));
+        RefreshActivity();
+    }
+
+    partial void OnCurrentEditChanged(CommandLogItem? oldValue, CommandLogItem? newValue)
+    {
+        if (oldValue is not null)
+            oldValue.PropertyChanged -= OnCurrentEditPropertyChanged;
+        if (newValue is not null)
+            newValue.PropertyChanged += OnCurrentEditPropertyChanged;
+
+        RefreshActivity();
+    }
+
+    partial void OnDocumentPathChanged(string value)
+    {
+        OnPropertyChanged(nameof(FooterText));
+        OnPropertyChanged(nameof(FooterTooltip));
+    }
+
+    partial void OnMessageIsFreshChanged(bool value) => OnPropertyChanged(nameof(FooterText));
+
+    partial void OnStatusMessageChanged(string value) => OnPropertyChanged(nameof(FooterText));
+
+    partial void OnIsWarningChanged(bool value) => OnPropertyChanged(nameof(FooterText));
 
     private void ApplyHotkeys()
     {
@@ -1799,24 +2190,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             hotkeysActive = false;
             RefreshButtonTooltips();
-            HotkeyHint = "hotkeys off";
             if (!hotkeys.Stop())
                 Warn("The keyboard hook could not be removed - restart mumblr to be sure the hotkeys are off.");
             return;
         }
 
-        // The hint names the chords only when they are actually registered. RegistrationFailed
-        // carries the reason to the status line, but it arrives through the dispatcher, so the
-        // hint has to be decided from the result rather than from what the status line says.
-        var started = hotkeys.Start(config.Hotkeys);
-        hotkeysActive = started;
+        // Whether they registered is what the tooltips go by. Why they did not arrives through
+        // RegistrationFailed, as a warning.
+        hotkeysActive = hotkeys.Start(config.Hotkeys);
         RefreshButtonTooltips();
-
-        HotkeyHint = started
-            ? ChordList
-            : hotkeys.IsSupported
-                ? "hotkeys unavailable"
-                : "Global hotkeys need Windows - use the buttons.";
     }
 
     private void OnHotkey(HotkeyAction action) => Dispatcher.UIThread.Post(() =>
@@ -1843,6 +2225,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Edge memory for the attention calls. Its own field: IsRecording has a public setter.</summary>
     private bool wasRecording;
 
+    /// <summary>One window per repository is the way this is meant to run, so the title says which.</summary>
+    private string Folder
+    {
+        get
+        {
+            var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(TargetDirectory));
+            return name.Length == 0 || name.Equals("mumblr", StringComparison.OrdinalIgnoreCase) ? "mumblr" : $"{name} - mumblr";
+        }
+    }
+
     private void RefreshState()
     {
         var recording = machine.State == SessionState.Recording;
@@ -1853,62 +2245,139 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         wasRecording = recording;
         IsRecording = recording;
-        WindowTitle = recording ? "\u25CF Recording - mumblr" : "mumblr";
+        WindowTitle = recording ? $"\u25CF Recording - {Folder}" : Folder;
         IsCommanding = machine.State == SessionState.Commanding;
-        StateLabel = machine.State switch
-        {
-            SessionState.Recording => "Recording",
-            SessionState.Commanding => "Claude is working",
-            _ => "Idle",
-        };
+
+        clock.IsEnabled = machine.State != SessionState.Idle;
+        if (recording)
+            take.Start();
+        else
+            take.Stop();
+
+        OnPropertyChanged(nameof(RecordingTime));
+        OnPropertyChanged(nameof(RecordButtonText));
+        RefreshActivity();
 
         editor.IsReadOnly = machine.IsEditorLocked;
-        OnPropertyChanged(nameof(CanRevert));
+        RefreshUndo();
         OnPropertyChanged(nameof(CanRestoreRaw));
         OnPropertyChanged(nameof(CanToggleHotkeys));
         ToggleHotkeysCommand.NotifyCanExecuteChanged();
         ToggleRecordingCommand.NotifyCanExecuteChanged();
     }
 
+    /// <summary>Something happened. Said once, in the footer, for a few seconds.</summary>
     private void Inform(string message)
     {
+        if (BrokenFileIsOnShow)
+            return;
+
         StatusMessage = message;
+        IsWarning = false;
+        MessageIsFresh = true;
+        messageExpiry.Restart();
+    }
+
+    /// <summary>
+    /// The one warning that outlasts everything that happens after it: until the file is fixed no setting
+    /// is kept, and nothing else in the window shows it. The user can still dismiss it.
+    /// </summary>
+    private bool BrokenFileIsOnShow => configBroken && IsWarning;
+
+    /// <summary>Nothing to say, and what was said before is over.</summary>
+    private void ClearMessage()
+    {
+        if (BrokenFileIsOnShow)
+            return;
+
+        StatusMessage = string.Empty;
         IsWarning = false;
     }
 
+    /// <summary>Something needs the user. Stands over the text until the next message or a click on its cross.</summary>
     private void Warn(string message)
     {
         StatusMessage = message;
         IsWarning = true;
+        warningIsAboutCommand = false;
     }
 
+    /// <summary>
+    /// The only kind the next command answers by running. A file that could not be written or a
+    /// microphone that is gone is still so afterwards, and has to be left standing.
+    /// </summary>
+    private void WarnAboutCommand(string message)
+    {
+        Warn(message);
+        warningIsAboutCommand = true;
+    }
+
+    private void ClearCommandWarning()
+    {
+        if (warningIsAboutCommand)
+            IsWarning = false;
+    }
+
+    private bool warningIsAboutCommand;
+
+    [RelayCommand]
+    private void DismissWarning() => IsWarning = false;
+
+    /// <summary>
+    /// The window is closing and this is the last chance to write anything. It blocks the UI thread, so
+    /// nothing in here may wait for something that needs that thread to finish.
+    /// </summary>
     public void Shutdown()
     {
         attention.End();
 
-        try
+        // Kills Claude inside the call. Left running it would go on editing a file nobody is looking at,
+        // with no undo for what it does.
+        Try(() => commandCancellation?.Cancel());
+        Try(capture.Stop);
+
+        var current = engine;
+        engine = null;
+        if (current is not null)
         {
-            capture.Stop();
-            SafeStopEngineAsync().GetAwaiter().GetResult();
-            Flush();
-        }
-        catch (Exception)
-        {
-            // Shutting down; nothing left to report to.
+            // Committed words are only queued by this handler; the other two have nobody left to tell.
+            current.PartialTranscript -= OnPartialTranscript;
+            current.Failed -= OnEngineFailed;
+            engineStop = Task.Run(() => current.StopAsync());
         }
 
+        // What is there already, in case Windows is signing out and does not wait for the rest.
+        Try(Flush);
+
+        // Realtime owes at most the last words. Batch owes the whole take: it is uploaded only now, and
+        // the window is gone by this point, so nobody is kept waiting for it.
+        Try(() => engineStop.Wait(TimeSpan.FromSeconds(SelectedSttMode == SttMode.Batch ? 60 : 6)));
+        Try(DrainSegments);
+        Try(Flush);
         Dispose();
+
+        static void Try(Action step)
+        {
+            try
+            {
+                step();
+            }
+            catch (Exception)
+            {
+                // Nothing left to report to, and the next step still counts.
+            }
+        }
     }
 
     public void Dispose()
     {
-        disposed = true;
-
         configWatcher?.Dispose();
         configWatcher = null;
 
-        promptWatcher?.Dispose();
-        promptWatcher = null;
+        clock.Stop();
+        editCardExpiry.Stop();
+        messageExpiry.Stop();
+        copiedExpiry.Stop();
 
         hotkeys.Dispose();
         capture.Dispose();

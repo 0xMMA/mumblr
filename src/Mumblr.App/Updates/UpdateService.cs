@@ -29,7 +29,7 @@ public interface IUpdateService
 
 public sealed class UpdateService : IUpdateService
 {
-    /// <summary>Where releases come from, and where the status bar's link points.</summary>
+    /// <summary>Where releases come from, and where "Project page" in the menu goes.</summary>
     public const string ProjectUrl = "https://github.com/0xMMA/mumblr";
 
     /// <summary>

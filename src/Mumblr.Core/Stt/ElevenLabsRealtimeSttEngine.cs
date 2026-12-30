@@ -20,6 +20,9 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
     private readonly MemoryStream pending = new();
     private readonly Lock pendingGate = new();
 
+    /// <summary>One take per engine, so once stopped it stays stopped - also when it was still connecting.</summary>
+    private readonly CancellationTokenSource stopped = new();
+
     private ClientWebSocket? socket;
     private CancellationTokenSource? receiveCts;
     private Task? receiveLoop;
@@ -45,9 +48,23 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
 
         var ws = socketFactory();
         ws.Options.SetRequestHeader("xi-api-key", apiKeyFactory());
-        await ws.ConnectAsync(uri, cancellationToken).ConfigureAwait(false);
 
-        socket = ws;
+        try
+        {
+            using var connecting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, stopped.Token);
+            await ws.ConnectAsync(uri, connecting.Token).ConfigureAwait(false);
+
+            // Published first and asked second: a stop in between finds the socket or is found here.
+            socket = ws;
+            if (stopped.IsCancellationRequested && Interlocked.Exchange(ref socket, null) is not null)
+                throw new OperationCanceledException("Stopped while connecting.");
+        }
+        catch
+        {
+            ws.Dispose();
+            throw;
+        }
+
         lock (pendingGate)
             pending.SetLength(0);
 
@@ -83,11 +100,12 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
 
     public async Task StopAsync(CancellationToken cancellationToken = default)
     {
-        var ws = socket;
+        stopped.Cancel();
+
+        var ws = Interlocked.Exchange(ref socket, null);
         if (ws is null)
             return;
 
-        socket = null;
         finalSegmentSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         try

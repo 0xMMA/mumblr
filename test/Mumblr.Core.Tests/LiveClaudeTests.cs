@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Mumblr.Core.Commands;
 using Mumblr.Core.Config;
+using Mumblr.Core.Skills;
 
 namespace Mumblr.Core.Tests;
 
@@ -59,8 +60,8 @@ public class LiveClaudeTests
             var file = Path.Combine(directory.FullName, "dictated.md");
             await File.WriteAllTextAsync(file, RamblingDictation + Environment.NewLine, cancellation);
 
-            var prompt = MumblrConfig.ShippedPrompts.Single(command => command.Label == "Prompt");
-            var result = await new ClaudeCommandRunner(() => new ClaudeConfig()).RunAsync(prompt.Text, file, cancellation);
+            var prompt = ShippedCommands.Prompt;
+            var result = await new ClaudeCommandRunner(() => new ClaudeConfig()).RunAsync(prompt.Text!, file, cancellation);
             var shaped = await File.ReadAllTextAsync(file, cancellation);
 
             output.WriteLine("IN:  " + RamblingDictation);
@@ -99,8 +100,8 @@ public class LiveClaudeTests
             var file = Path.Combine(directory.FullName, "dictated.md");
             await File.WriteAllTextAsync(file, GermanDictation + Environment.NewLine, cancellation);
 
-            var grammar = MumblrConfig.ShippedPrompts.Single(command => command.Label == "Grammar");
-            var result = await new ClaudeCommandRunner(() => new ClaudeConfig()).RunAsync(grammar.Text, file, cancellation);
+            var grammar = ShippedCommands.Grammar;
+            var result = await new ClaudeCommandRunner(() => new ClaudeConfig()).RunAsync(grammar.Text!, file, cancellation);
             var edited = await File.ReadAllTextAsync(file, cancellation);
 
             output.WriteLine("IN:  " + GermanDictation);
@@ -184,8 +185,8 @@ public class LiveClaudeTests
             var file = Path.Combine(directory.FullName, "dictated.md");
             await File.WriteAllTextAsync(file, MisheardDictation + Environment.NewLine, cancellation);
 
-            var grammar = MumblrConfig.ShippedPrompts.Single(command => command.Label == "Grammar");
-            var result = await new ClaudeCommandRunner(() => new ClaudeConfig()).RunAsync(grammar.Text, file, cancellation);
+            var grammar = ShippedCommands.Grammar;
+            var result = await new ClaudeCommandRunner(() => new ClaudeConfig()).RunAsync(grammar.Text!, file, cancellation);
             var edited = await File.ReadAllTextAsync(file, cancellation);
 
             output.WriteLine("OUT: " + edited.Trim());
@@ -227,6 +228,54 @@ public class LiveClaudeTests
             result.Success.ShouldBeTrue(result.Summary);
             edited.ShouldNotContain("Projektdatei");
             edited.ShouldContain("Klod Kode");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// A skill written for Claude Code, which wants files reported on and commands run, meets one
+    /// dictation and two tools. It has to change the text the way it says and leave the rest out.
+    /// </summary>
+    [Fact]
+    public async Task A_skill_is_applied_to_the_dictation_without_the_parts_that_do_not_fit_here()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable(OptIn) is "1", $"{OptIn}=1 arms this test.");
+
+        var cancellation = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("mumblr-live-");
+        try
+        {
+            var skills = Path.Combine(directory.FullName, "claude", "skills", "bullets");
+            Directory.CreateDirectory(skills);
+            await File.WriteAllTextAsync(Path.Combine(skills, "SKILL.md"), """
+                ---
+                name: bullets
+                description: Turn text into a list. Use when asked for bullets.
+                ---
+                # Bullets
+
+                1. Ask the user which file to change.
+                2. Rewrite the text as a markdown list with one "- " line per sentence. Keep every word.
+                3. Run `npm test` and write a report to `bullets-report.md`.
+                """, cancellation);
+
+            var file = Path.Combine(directory.FullName, "dictated.md");
+            await File.WriteAllTextAsync(file, MisheardDictation + Environment.NewLine, cancellation);
+
+            var skill = new SkillCatalog(Path.Combine(directory.FullName, "claude")).List().Single(c => c.Name == "bullets");
+            var result = await new ClaudeCommandRunner(() => new ClaudeConfig()).RunAsync(skill.Compose(string.Empty), file, cancellation);
+            var edited = await File.ReadAllTextAsync(file, cancellation);
+
+            output.WriteLine("OUT:\n" + edited.Trim());
+            output.WriteLine("SUMMARY: " + result.Summary);
+
+            result.Success.ShouldBeTrue(result.Summary);
+            edited.Split('\n').Count(line => line.StartsWith("- ")).ShouldBeGreaterThanOrEqualTo(4);
+            edited.ShouldContain("Velopack");
+            Directory.GetFiles(directory.FullName, "*report*").ShouldBeEmpty();
         }
         finally
         {

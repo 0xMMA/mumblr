@@ -4,9 +4,8 @@ using System.IO;
 namespace Mumblr.App.Config;
 
 /// <summary>
-/// Reports that something touched the files the window reads from the user's own directory: the
-/// shared config.json, and the prompt files. `mumblr .` is meant to be run once per repo folder,
-/// so several windows share both - without this, a microphone picked in the second window reached
+/// Reports that something touched the settings file. `mumblr .` is meant to be run once per repo
+/// folder, so several windows share it - without this, a microphone picked in the second window reached
 /// the first only on a restart, and the last writer silently won.
 /// </summary>
 public sealed class FileChangeWatcher : IDisposable
@@ -15,7 +14,7 @@ public sealed class FileChangeWatcher : IDisposable
     private FileSystemWatcher? watcher;
 
     /// <param name="directory">Watched as it is. A directory that does not exist is watched by nobody.</param>
-    /// <param name="filter">One file name, or a pattern such as <c>*.md</c>.</param>
+    /// <param name="filter">The file name.</param>
     /// <param name="changed">
     /// Raised on a worker thread, possibly several times for one write. Callers marshal it and
     /// check whether anything actually differs - the app's own writes fire these events too.
@@ -32,8 +31,7 @@ public sealed class FileChangeWatcher : IDisposable
             watcher = new FileSystemWatcher(directory, filter)
             {
                 // The config is written to a sibling file and moved into place, so the event that
-                // matters is the rename onto the name - a plain write to it may never happen. An
-                // editor saving a prompt does the same thing.
+                // matters is the rename onto the name - a plain write to it may never happen.
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
             };
 
@@ -46,9 +44,8 @@ public sealed class FileChangeWatcher : IDisposable
         }
         catch (Exception)
         {
-            // A watcher is a convenience - the Reload button does the same thing by hand. Losing
-            // it must not cost the window, so a platform that refuses one is simply watched by
-            // nobody.
+            // A convenience: without it a change made elsewhere arrives with the next start. Losing it
+            // must not cost the window, so a platform that refuses one is simply watched by nobody.
             watcher?.Dispose();
             watcher = null;
         }

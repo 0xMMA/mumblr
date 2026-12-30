@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Headless;
 using Mumblr.App.Tests;
+using Mumblr.App.Views;
 
 [assembly: AvaloniaTestApplication(typeof(TestAppBuilder))]
 
@@ -11,7 +12,9 @@ public static class TestAppBuilder
 {
     public static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<Mumblr.App.App>()
-            // Same font as the real app, so headless layout measurements mean something.
-            .WithInterFont()
-            .UseHeadless(new AvaloniaHeadlessPlatformOptions());
+            // The real text engine and the real fonts. The headless stand-in gives every letter the
+            // same width, and a layout test over that measures a window nobody has.
+            .UseSkia()
+            .WithMumblrFonts()
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
 }

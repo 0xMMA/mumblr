@@ -16,6 +16,9 @@ public static class ClaudeArgsBuilder
     /// <summary>
     /// Two labelled fields and nothing else. The header prompt carries the rules; repeating them
     /// here would only compete with them for attention.
+    ///
+    /// Goes to claude over stdin, not as an argument: Windows caps a command line at 32767
+    /// characters, and a skill handed over as text can be longer than that on its own.
     /// </summary>
     public static string BuildPrompt(string commandText, string absoluteFilePath) =>
         $"""
@@ -24,9 +27,8 @@ public static class ClaudeArgsBuilder
         Command: {commandText.Trim()}
         """;
 
-    public static IReadOnlyList<string> Build(ClaudeConfig config, string commandText, string absoluteFilePath)
+    public static IReadOnlyList<string> Build(ClaudeConfig config, string absoluteFilePath)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(commandText);
         ArgumentException.ThrowIfNullOrWhiteSpace(absoluteFilePath);
 
         var directory = Path.GetDirectoryName(Path.GetFullPath(absoluteFilePath))!;
@@ -34,7 +36,6 @@ public static class ClaudeArgsBuilder
         var args = new List<string>
         {
             "--print",
-            BuildPrompt(commandText, absoluteFilePath),
             "--model", config.ResolveModel(),
             "--effort", config.ResolveEffort(),
             "--output-format", "json",

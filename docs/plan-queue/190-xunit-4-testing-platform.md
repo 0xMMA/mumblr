@@ -14,8 +14,8 @@ move is a change of how tests are run, not a version bump, so it gets its own co
 ## Acceptance
 - [ ] `global.json` opts `dotnet test` into Microsoft.Testing.Platform, or the test projects use
       `xunit.v3.mtp-off` to stay on VSTest - whichever keeps the commands in `AGENTS.md` short.
-- [ ] The `[AvaloniaFact]` tests (MainWindowTests, ToolbarLayoutTests, MainViewModelTests) actually
-      run, not merely compile: Avalonia.Headless.XUnit 12.1.4 is built against
+- [ ] The `[AvaloniaFact]` tests (MainWindowTests, WindowLayoutTests, MainViewModelTests) actually
+      run, not merely compile: the Avalonia.Headless.XUnit in use was built against
       `xunit.v3.extensibility.core` 3.2.2, and xunit.v3 4 pins 4.0.2. If they do not, this task
       waits for an Avalonia.Headless.XUnit built against xunit 4.
 - [ ] The live-test filters in `AGENTS.md` (`FullyQualifiedName~Live`, `~LiveElevenLabs`,

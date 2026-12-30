@@ -135,6 +135,36 @@ public class RealtimeSttProtocolTests
     };
 
     [Fact]
+    public async Task Stopped_while_connecting_it_hangs_up()
+    {
+        // A server that takes the call and says nothing yet. The connection used to come up after the stop
+        // and stay open, with nobody left who knew about it.
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key");
+        var token = TestContext.Current.CancellationToken;
+
+        var starting = engine.StartAsync(Options($"http://127.0.0.1:{port}"), token);
+        using var call = await listener.AcceptTcpClientAsync(token);
+        await engine.StopAsync(token);
+
+        await Should.ThrowAsync<OperationCanceledException>(() => starting.WaitAsync(TimeSpan.FromSeconds(5), token));
+        var buffer = new byte[4096];
+        try
+        {
+            while (await call.GetStream().ReadAsync(buffer, token).AsTask().WaitAsync(TimeSpan.FromSeconds(5), token) > 0)
+            {
+                // The request it had sent. What counts is that the line is dead after it.
+            }
+        }
+        catch (IOException)
+        {
+            // Reset instead of closed is just as dead.
+        }
+    }
+
+    [Fact]
     public async Task Connects_with_the_key_and_the_session_parameters()
     {
         await using var server = await FakeElevenLabsServer.StartAsync();

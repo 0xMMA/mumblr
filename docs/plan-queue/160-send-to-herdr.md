@@ -42,6 +42,13 @@ trusting the button, and the button exists only to save the copy-paste.
       on Windows; the text sits in the input, multi-line, unsent.
 - [ ] Every new string is English; README and `RELEASE_NOTES.md` describe the button.
 
+## Open before this can start
+The second decision below no longer holds: herdr may run on a remote server over SSH, while mumblr
+runs on the Windows client. A CLI on the client does not reach it.
+What works there has to be client side - the text pasted into whatever terminal has the focus - which
+the README rules out today ("No cursor injection into other applications"). Settle that first; this
+task may turn into a different one.
+
 ## Decisions
 - Measured on Linux with herdr 0.9.3 against Claude Code: `pane send-text` writes the bytes
   exactly as given, with no Enter and **no** bracketed-paste wrapping even when the app has it

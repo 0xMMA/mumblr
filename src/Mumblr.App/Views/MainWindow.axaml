@@ -2,256 +2,337 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ae="using:AvaloniaEdit"
         xmlns:vm="using:Mumblr.App.ViewModels"
-        xmlns:cfg="using:Mumblr.Core.Config"
+        xmlns:sk="using:Mumblr.Core.Skills"
+        xmlns:audio="using:Mumblr.Core.Audio"
+        xmlns:c="using:Mumblr.App.Views.Controls"
         x:Class="Mumblr.App.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Title="{Binding WindowTitle}"
         Icon="avares://mumblr/Assets/mumblr.png"
-        Width="1280" Height="760"
-        MinWidth="700" MinHeight="480"
-        Background="{StaticResource InkBrush}">
+        Width="480" Height="780"
+        MinWidth="400" MinHeight="420"
+        Background="{StaticResource PageBrush}">
 
-    <DockPanel>
+    <!-- Three bands, and they are the app's two channels with the text between them: your voice
+         above, the page, Claude below. Drawn for a window as narrow as a sidebar; a wide one gets
+         more air, not more columns. -->
+    <Grid RowDefinitions="Auto,Auto,*,Auto,Auto">
 
-        <!-- toolbar -->
-        <Border DockPanel.Dock="Top" Classes="bar" BorderThickness="0,0,0,1" Padding="12,8,12,4">
-            <!-- A WrapPanel, not a Grid: the toolbar has to fold onto a second line on a narrow
-                 window instead of clipping whichever control sits last. -->
-            <WrapPanel Orientation="Horizontal">
+        <!-- your voice: record on the left, copy on the right, and what the microphone hears between -->
+        <Border Name="VoiceBand" Classes="band" Classes.you="{Binding IsRecording}" Padding="12,12,12,8">
+            <Grid Classes="column" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" RowSpacing="8" ColumnSpacing="8">
 
-                <!-- Wide enough for both labels, so starting a recording does not resize the
-                     button and shift everything after it. -->
-                <Button Classes="primary toolbar"
-                        MinWidth="118"
-                        Command="{Binding ToggleRecordingCommand}"
-                        IsEnabled="{Binding !IsCommanding}"
-                        ToolTip.Tip="{Binding RecordButtonTooltip}">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Ellipse Classes="dot" Classes.live="{Binding IsRecording}" />
-                        <TextBlock Text="{Binding RecordButtonText}" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
+                <Grid Grid.ColumnSpan="2" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
+                    <Button Name="RecordButton"
+                            Theme="{StaticResource PlainButton}" Classes="record" Classes.live="{Binding IsRecording}" Classes.next="{Binding !IsCopyNext}"
+                            Command="{Binding ToggleRecordingCommand}"
+                            IsEnabled="{Binding !IsCommanding}"
+                            ToolTip.Tip="{Binding RecordButtonTooltip}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Border Classes="mark" Classes.live="{Binding IsRecording}" />
+                            <TextBlock Text="{Binding RecordButtonText}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
 
-                <!-- Deliberately never disabled: a disabled button gets no PointerReleased, so
-                     disabling it the moment the hold starts would strand the command mid-flight.
-                     BeginCommandAsync rejects a second command instead. -->
-                <Button Classes="toolbar"
-                        Name="CommandButton"
-                        Content="Hold to edit"
-                        ToolTip.Tip="{Binding CommandButtonTooltip}" />
+                    <c:LevelTrace Name="Trace" Grid.Column="1" Height="30" VerticalAlignment="Center"
+                                  IsVisible="{Binding IsRecording}"
+                                  Level="{Binding Level}"
+                                  IsActive="{Binding IsListening}"
+                                  ToolTip.Tip="What the microphone hears. Flat while you talk means the wrong one is selected." />
 
-                <Border Classes="badge toolbar"
-                        Classes.live="{Binding IsRecording}"
-                        Classes.working="{Binding IsCommanding}">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Ellipse Classes="dot"
-                                 Classes.live="{Binding IsRecording}"
-                                 Classes.working="{Binding IsCommanding}" />
-                        <TextBlock Text="{Binding StateLabel}" FontSize="12" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Border>
+                    <TextBlock Grid.Column="2" VerticalAlignment="Center" FontFeatures="tnum" FontWeight="Medium"
+                               Text="{Binding RecordingTime}" IsVisible="{Binding IsRecording}" />
 
-                <StackPanel Classes="toolbar" Orientation="Horizontal" Spacing="6">
-                    <TextBlock Classes="label" Text="MIC" />
-                    <ComboBox ItemsSource="{Binding Devices}"
+                    <Button Name="CopyButton" Grid.Column="3"
+                            Theme="{StaticResource PlainButton}" Classes="copy" Classes.next="{Binding IsCopyNext}"
+                            IsEnabled="{Binding CanCopy}"
+                            Content="{Binding CopyButtonText}"
+                            Command="{Binding CopyCommand}"
+                            ToolTip.Tip="{Binding CopyButtonTooltip}" />
+                </Grid>
+
+                <!-- What goes in sits under Record, what comes out under Copy. -->
+                <Grid Name="Settings" Grid.Row="1" ColumnDefinitions="*,Auto,Auto" Margin="-6,0,0,0" HorizontalAlignment="Left">
+                    <ComboBox Name="MicrophonePicker"
+                              Theme="{StaticResource Picker}"
+                              ItemsSource="{Binding Devices}"
                               SelectedItem="{Binding SelectedDevice}"
-                              MinWidth="200" MaxWidth="300"
-                              PlaceholderText="pick a microphone"
-                              ToolTip.Tip="mumblr records from this endpoint only and never follows the Windows default device." />
-                    <Button Content="&#x21BB;" Command="{Binding RefreshDevicesCommand}" ToolTip.Tip="Rescan devices" />
-                </StackPanel>
-
-                <Border Classes="toolbar" Width="90" Height="8" CornerRadius="4"
-                        Background="{StaticResource PanelRaisedBrush}" VerticalAlignment="Center"
-                        ToolTip.Tip="Input level. If this stays flat while you talk, the wrong microphone is selected.">
-                    <ProgressBar Minimum="0" Maximum="1" Value="{Binding Level}"
-                                 Height="8" CornerRadius="4"
-                                 Foreground="{StaticResource GoodBrush}"
-                                 Background="Transparent" />
-                </Border>
-
-                <StackPanel Classes="toolbar" Orientation="Horizontal" Spacing="6">
-                    <TextBlock Classes="label" Text="STT" />
-                    <ComboBox ItemsSource="{Binding SttModes}"
+                              IsEnabled="{Binding !IsRecording}"
+                              MaxWidth="140"
+                              PlaceholderText="Pick a microphone"
+                              ToolTip.Tip="{Binding MicrophoneTooltip}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="audio:AudioDeviceInfo">
+                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                        <ComboBox.SelectionBoxItemTemplate>
+                            <DataTemplate x:DataType="audio:AudioDeviceInfo">
+                                <TextBlock Text="{Binding Name, Converter={x:Static vm:Converters.ShortDeviceName}}" TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </ComboBox.SelectionBoxItemTemplate>
+                    </ComboBox>
+                    <ComboBox Grid.Column="1"
+                              Theme="{StaticResource Picker}"
+                              ItemsSource="{Binding SttModes}"
                               SelectedItem="{Binding SelectedSttMode}"
-                              MinWidth="110"
                               IsEnabled="{Binding !IsRecording}"
-                              ToolTip.Tip="Realtime appends committed segments while you talk. Batch sends the whole take on stop - slower to first text, more accurate, far more keyterms." />
-                    <TextBlock Classes="label" Text="LANG" />
-                    <ComboBox ItemsSource="{Binding Languages}"
+                              ToolTip.Tip="Realtime writes while you talk. Batch sends the whole take when you stop: slower to the first word, more accurate, and it knows far more of your keyterms." />
+                    <ComboBox Grid.Column="2"
+                              Theme="{StaticResource Picker}"
+                              ItemsSource="{Binding Languages}"
                               SelectedItem="{Binding SelectedLanguage}"
-                              MinWidth="72"
                               IsEnabled="{Binding !IsRecording}"
-                              ToolTip.Tip="Transcription language for the next recording and for spoken commands. auto lets Scribe detect it. A picked language is the main one; in Realtime the others in the list stay allowed. stt.languages in the config is the list offered here." />
-                </StackPanel>
+                              ToolTip.Tip="What you speak, in recordings and in commands. Pin one when a short take gets detected wrong: it becomes the main language, and in Realtime the others in this list stay allowed. The list is stt.languages in the settings file.">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <TextBlock Text="{Binding Converter={x:Static vm:Converters.LanguageName}}" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                </Grid>
 
-                <Button Classes="toolbar" Content="Copy" Command="{Binding CopyCommand}"
-                        ToolTip.Tip="{Binding CopyButtonTooltip}" />
-
-                <Button Classes="toolbar" Content="Prompts"
-                        Command="{Binding OpenPromptsCommand}"
-                        ToolTip.Tip="Open the prompts folder. One markdown file per button above the command log - add, edit or delete one and the buttons follow. Delete the folder and press this again for the shipped prompts back." />
-
-                <StackPanel Classes="toolbar" Orientation="Horizontal" Spacing="4">
-                    <Button Content="Config"
-                            Command="{Binding OpenConfigCommand}"
-                            ToolTip.Tip="Open config.json - microphone, keyterms, dictionary, hotkeys, claude model" />
-                    <Button Content="&#x21BB;"
-                            Command="{Binding ReloadConfigCommand}"
-                            ToolTip.Tip="Reload config.json after editing it, without restarting mumblr" />
-                </StackPanel>
-            </WrapPanel>
-        </Border>
-
-        <!-- status bar -->
-        <Border DockPanel.Dock="Bottom" Classes="bar" BorderThickness="0,1,0,0" Padding="12,6">
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
-                <!-- The facts that answer "is this thing working" without reading a message. -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="14">
-                    <TextBlock Classes="label" Text="{Binding MicrophoneLabel}"
-                               MaxWidth="180" TextTrimming="CharacterEllipsis"
-                               ToolTip.Tip="{Binding MicrophoneLabel}" />
-                    <TextBlock Classes="label" Text="{Binding SttStatusText}" />
-                    <TextBlock Classes="label" Text="{Binding CharacterCount, StringFormat='{}{0} chars'}" />
-                    <TextBlock Classes="label" Text="{Binding ApiStatusText}"
-                               Foreground="{Binding HasApiKey, Converter={x:Static vm:Converters.ApiBrush}}" />
-                </StackPanel>
-
-                <TextBlock Grid.Column="1"
-                           Text="{Binding StatusMessage}"
-                           ToolTip.Tip="{Binding StatusMessage}"
-                           TextTrimming="CharacterEllipsis"
-                           Foreground="{Binding IsWarning, Converter={x:Static vm:Converters.WarningBrush}}" />
-
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-                    <TextBlock Classes="label" Text="{Binding HotkeyHint}" VerticalAlignment="Center"
-                               ToolTip.Tip="{Binding HotkeyHint}"
-                               MaxWidth="220" TextTrimming="CharacterEllipsis" />
-                    <Button Name="HotkeySwitch"
-                            Content="{Binding HotkeySwitchText}"
-                            Command="{Binding ToggleHotkeysCommand}"
-                            Classes.on="{Binding HotkeysEnabled}"
-                            Classes.off="{Binding !HotkeysEnabled}"
-                            ToolTip.Tip="{Binding HotkeySwitchTooltip}"
-                            FontSize="11" Padding="8,2" />
-                    <Button Content="{Binding VersionButtonText}"
-                            Command="{Binding UseVersionButtonCommand}"
-                            ToolTip.Tip="{Binding VersionButtonTooltip}"
-                            FontSize="11" Padding="8,2" />
-                    <Button Content="&lt;/&gt;"
-                            Command="{Binding OpenProjectPageCommand}"
-                            ToolTip.Tip="Open the project on GitHub"
-                            FontFamily="Consolas,Menlo,monospace"
-                            FontSize="11" Padding="8,2" />
-                </StackPanel>
+                <CheckBox Name="NoteSwitch" Grid.Row="1" Grid.Column="1" Margin="0,0,-6,0"
+                          Theme="{StaticResource Tick}"
+                          Content="Dictation note"
+                          IsChecked="{Binding CopiesNote}"
+                          ToolTip.Tip="{Binding CopyNoteTooltip}" />
             </Grid>
         </Border>
 
-        <Grid ColumnDefinitions="*,6,380">
-
-            <!-- channel 1: the dictation buffer -->
-            <Grid Grid.Column="0" RowDefinitions="Auto,*,Auto">
-                <Border Grid.Row="0" Classes="bar" Padding="12,6" BorderThickness="0,0,0,1">
-                    <TextBlock Classes="label mono" Text="{Binding DocumentPath}" TextTrimming="CharacterEllipsis" />
-                </Border>
-
-                <ae:TextEditor Grid.Row="1"
-                               Name="Editor"
-                               Background="{StaticResource InkBrush}"
-                               FontFamily="Cascadia Mono,Consolas,DejaVu Sans Mono,monospace"
-                               FontSize="14"
-                               ShowLineNumbers="True"
-                               WordWrap="True"
-                               HorizontalScrollBarVisibility="Disabled"
-                               VerticalScrollBarVisibility="Auto"
-                               Padding="8" />
-
-                <Border Grid.Row="2" Classes="bar" Padding="12,6" BorderThickness="0,1,0,0"
-                        IsVisible="{Binding HasPreview}">
-                    <TextBlock Text="{Binding PreviewText}"
-                               FontStyle="Italic"
-                               Foreground="{StaticResource TextDimBrush}"
-                               TextWrapping="Wrap" />
-                </Border>
+        <!-- something needs you -->
+        <Border Name="NoticeBar" Grid.Row="1" Background="{StaticResource NoticeDeepBrush}" Padding="16,8,8,8" IsVisible="{Binding IsWarning}">
+            <Grid Classes="column" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <SelectableTextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" VerticalAlignment="Center"
+                                     Foreground="{StaticResource NoticeBrush}" />
+                <Button Grid.Column="1" Theme="{StaticResource PlainButton}" Classes="small" VerticalAlignment="Top"
+                        Command="{Binding DismissWarningCommand}" ToolTip.Tip="Dismiss"
+                        AutomationProperties.Name="Dismiss">
+                    <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stroke="{StaticResource NoticeBrush}" StrokeThickness="1.5" StrokeLineCap="Round" />
+                </Button>
             </Grid>
+        </Border>
 
-            <GridSplitter Grid.Column="1" Background="{StaticResource HairlineBrush}" />
+        <!-- the page -->
+        <Panel Grid.Row="2" ClipToBounds="True">
+            <ae:TextEditor Name="Editor"
+                           Background="Transparent"
+                           Foreground="{StaticResource InkBrush}"
+                           FontFamily="{StaticResource TextFont}"
+                           FontSize="15"
+                           WordWrap="True"
+                           HorizontalScrollBarVisibility="Disabled"
+                           VerticalScrollBarVisibility="Auto" />
 
-            <!-- channel 2: commands only, never content -->
-            <Border Grid.Column="2" Background="{StaticResource PanelBrush}"
-                    BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1,0,0,0">
-                <DockPanel>
-                    <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"
-                            BorderBrush="{StaticResource HairlineBrush}">
-                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-                            <TextBlock Classes="label" Text="COMMAND LOG" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Content="Raw"
-                                    Command="{Binding RestoreRawCommand}"
-                                    IsEnabled="{Binding CanRestoreRaw}"
-                                    ToolTip.Tip="Put the dictation back exactly as speech-to-text produced it, whatever the commands did since. The current text is snapshotted first, so Revert brings it back."
-                                    FontSize="11" Padding="8,3" />
-                            <Button Grid.Column="2" Content="Revert last"
-                                    Command="{Binding RevertLastCommandCommand}"
-                                    IsEnabled="{Binding CanRevert}"
-                                    FontSize="11" Padding="8,3" />
+            <TextBlock Name="PageHint" Text="{Binding PageHint}" IsHitTestVisible="False"
+                       FontFamily="{StaticResource TextFont}" FontSize="15"
+                       Foreground="{StaticResource InkDimBrush}" TextWrapping="Wrap" />
+
+            <!-- history: opened on purpose, and then in place of the page rather than beside it -->
+            <Border Name="History" Background="{StaticResource PageBrush}" IsVisible="{Binding IsHistoryOpen}">
+                <DockPanel MaxWidth="728">
+                    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="24,12,16,6">
+                        <TextBlock Text="Edits" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Theme="{StaticResource PlainButton}" Classes="small"
+                                Content="Close" Command="{Binding ToggleHistoryCommand}" />
+                    </Grid>
+
+                    <!-- Where all of it started, so it stands below the first edit. -->
+                    <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Margin="24,0" Padding="0,12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <StackPanel>
+                                <TextBlock Text="Original dictation" FontWeight="Medium" />
+                                <TextBlock Classes="quiet" TextWrapping="Wrap" Text="What you said, before any edit" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Theme="{StaticResource PlainButton}" Classes="small outlined"
+                                    Content="Restore"
+                                    Command="{Binding RestoreRawCommand}" IsEnabled="{Binding CanRestoreRaw}"
+                                    ToolTip.Tip="Replaces the text with exactly what speech-to-text wrote. It can be undone like any edit." />
                         </Grid>
                     </Border>
 
-                    <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"
-                            BorderBrush="{StaticResource HairlineBrush}"
-                            IsVisible="{Binding HasPrebuiltCommands}">
-                        <ItemsControl ItemsSource="{Binding PrebuiltCommands}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel Orientation="Horizontal" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="cfg:PrebuiltCommand">
-                                    <Button Content="{Binding Label}"
-                                            FontSize="11" Padding="8,3" Margin="0,0,6,0"
-                                            Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).RunPrebuiltCommand}"
-                                            CommandParameter="{Binding}"
-                                            IsEnabled="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsCommanding, Converter={x:Static BoolConverters.Not}}" />
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </Border>
-
-                    <ScrollViewer Padding="12">
-                        <ItemsControl ItemsSource="{Binding CommandLog}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:CommandLogItem">
-                                    <Border Classes="card">
-                                        <StackPanel Spacing="6">
-                                            <Grid ColumnDefinitions="Auto,*,Auto">
-                                                <TextBlock Classes="label mono" Text="{Binding Time}" />
-                                                <TextBlock Grid.Column="2" Classes="label" Text="{Binding Duration}" />
-                                            </Grid>
-                                            <TextBlock Text="{Binding CommandText}" TextWrapping="Wrap" FontSize="13" />
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <Ellipse Classes="dot"
-                                                         Classes.working="{Binding IsBusy}"
-                                                         Classes.live="{Binding IsFailed}" />
-                                                <TextBlock Classes="label" Text="{Binding StatusText}" />
-                                                <TextBlock Classes="label" Text="{Binding Engine}"
-                                                           IsVisible="{Binding Engine, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                                <TextBlock Classes="label" Text="{Binding Source, StringFormat='prebuilt: {0}'}"
-                                                           IsVisible="{Binding Source, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <Panel>
+                        <TextBlock Margin="24,8" Classes="quiet" TextWrapping="Wrap" IsVisible="{Binding !HasHistory}"
+                                   Text="No edits yet. What Claude changes is listed here, newest first." />
+                        <ScrollViewer>
+                            <ItemsControl ItemsSource="{Binding CommandLog}" Margin="24,0,24,12">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:CommandLogItem">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="0,8">
+                                            <Ellipse Classes="dot" VerticalAlignment="Top" Margin="0,6,0,0"
+                                                     Classes.you="{Binding IsListening}" Classes.claude="{Binding IsWorking}" Classes.failed="{Binding IsFailed}" />
+                                            <StackPanel Grid.Column="1" Spacing="2">
+                                                <TextBlock Text="{Binding CommandText}" TextWrapping="Wrap" FontWeight="Medium" IsVisible="{Binding HasCommandText}" />
+                                                <TextBlock Text="{Binding Headline}" TextWrapping="Wrap" Foreground="{StaticResource InkDimBrush}" />
                                             </StackPanel>
-                                            <TextBlock Text="{Binding Response}"
-                                                       IsVisible="{Binding Response, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                                                       TextWrapping="Wrap"
-                                                       FontSize="12"
-                                                       Foreground="{StaticResource TextDimBrush}" />
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
+                                            <StackPanel Grid.Column="2" Spacing="4">
+                                                <TextBlock Classes="quiet" HorizontalAlignment="Right" FontFeatures="tnum" Background="Transparent"
+                                                           Text="{Binding Time}" ToolTip.Tip="{Binding Details}" />
+                                                <Button Theme="{StaticResource PlainButton}" Classes="small outlined" Content="Undo"
+                                                        Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).RevertLastCommandCommand}"
+                                                        IsVisible="{Binding IsNextUndo}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Panel>
                 </DockPanel>
             </Border>
-        </Grid>
-    </DockPanel>
+
+            <!-- the edit: here while it runs, here for a moment after, then gone. One that failed stays. -->
+            <Border Name="EditCard" Classes="floating column"
+                    Classes.you="{Binding CurrentEdit.IsListening, FallbackValue=False}"
+                    Classes.claude="{Binding CurrentEdit.IsWorking, FallbackValue=False}"
+                    Classes.failed="{Binding CurrentEdit.IsFailed, FallbackValue=False}"
+                    VerticalAlignment="Bottom" Margin="12"
+                    IsVisible="{Binding IsEditCardOpen}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" Classes="fuse" Classes.burning="{Binding IsEditCardExpiring}" />
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12" Margin="14,10,10,9">
+                        <Ellipse Classes="dot" VerticalAlignment="Top" Margin="0,6,0,0"
+                                 Classes.you="{Binding CurrentEdit.IsListening, FallbackValue=False}"
+                                 Classes.claude="{Binding CurrentEdit.IsWorking, FallbackValue=False}"
+                                 Classes.failed="{Binding CurrentEdit.IsFailed, FallbackValue=False}" />
+                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding CurrentEdit.Headline, FallbackValue=''}" TextWrapping="Wrap" MaxLines="5" TextTrimming="CharacterEllipsis"
+                                       ToolTip.Tip="{Binding CurrentEdit.Headline, FallbackValue=''}" />
+                            <TextBlock Classes="quiet" Text="{Binding CurrentEdit.CommandText, FallbackValue=''}"
+                                       TextTrimming="CharacterEllipsis"
+                                       IsVisible="{Binding CurrentEdit.HasCommandText, FallbackValue=False}" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Classes="quiet" FontFeatures="tnum" VerticalAlignment="Top" Margin="0,5,0,0"
+                                   Text="{Binding CurrentEdit.Duration, FallbackValue=''}"
+                                   IsVisible="{Binding CurrentEdit.IsWorking, FallbackValue=False}" />
+                        <!-- One place for the way back: out of an edit while it runs, out of the change after. -->
+                        <Panel Grid.Column="3" VerticalAlignment="Top">
+                            <Button Name="CancelButton" Theme="{StaticResource PlainButton}" Classes="small outlined" Content="Cancel"
+                                    Command="{Binding CancelEditCommand}"
+                                    IsVisible="{Binding CurrentEdit.IsWorking, FallbackValue=False}"
+                                    ToolTip.Tip="Stop Claude and keep the text as it is. Escape does the same." />
+                            <Button Name="UndoButton" Theme="{StaticResource PlainButton}" Classes="small outlined" Content="Undo"
+                                    Command="{Binding RevertLastCommandCommand}"
+                                    IsVisible="{Binding CurrentEdit.CanUndo, FallbackValue=False}" />
+                            <Button Name="DismissButton" Theme="{StaticResource PlainButton}" Classes="small"
+                                    Command="{Binding CloseEditCardCommand}"
+                                    IsVisible="{Binding CurrentEdit.IsFailed, FallbackValue=False}"
+                                    ToolTip.Tip="Dismiss" AutomationProperties.Name="Dismiss">
+                                <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stroke="{StaticResource NoticeBrush}" StrokeThickness="1.5" StrokeLineCap="Round" />
+                            </Button>
+                        </Panel>
+                    </Grid>
+                </DockPanel>
+            </Border>
+
+            <!-- the "/" menu; over the page rather than in a popup, so it is as wide as the field it belongs to -->
+            <Border Name="SkillMenu" Classes="floating column" VerticalAlignment="Bottom" Margin="12,12,12,4" MaxHeight="330"
+                    IsVisible="{Binding Composer.IsMenuOpen}">
+                <Panel>
+                    <TextBlock Margin="14,12" Classes="quiet" IsVisible="{Binding Composer.HasNoMatches}"
+                               Text="No skill by that name in your Claude Code." />
+                    <ListBox Name="SkillList" Classes="menu" Focusable="False"
+                             ItemsSource="{Binding Composer.Matches}"
+                             SelectedItem="{Binding Composer.Selected}"
+                             AutoScrollToSelectedItem="True"
+                             IsVisible="{Binding !Composer.HasNoMatches}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="sk:SlashCommand">
+                                <StackPanel Spacing="1" ToolTip.Tip="{Binding Path}">
+                                    <TextBlock Text="{Binding Display}" FontWeight="Medium" />
+                                    <TextBlock Classes="quiet" Text="{Binding Description}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Panel>
+            </Border>
+        </Panel>
+
+        <!-- Claude: say it or type it. While it is being said it is still your voice, so the band is
+             red; it turns blue when the button is let go and Claude takes over. -->
+        <Border Name="ClaudeBand" Grid.Row="3" Classes="band"
+                Classes.you="{Binding IsSpeakingCommand}" Classes.claude="{Binding IsClaudeWorking}" Padding="12,12,12,6">
+            <Border Classes="field column" Classes.listening="{Binding IsSpeakingCommand}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <TextBox Name="Composer"
+                             Text="{Binding Composer.Text}"
+                             PlaceholderText="{Binding ComposerHint}"
+                             TextWrapping="Wrap" MaxHeight="130" />
+                    <!-- Where the words would be: the finger is on the button next to it. -->
+                    <c:LevelTrace Name="CommandTrace" Height="24" Margin="10,0,4,0" VerticalAlignment="Center"
+                                  IsVisible="{Binding IsSpeakingCommand}"
+                                  Level="{Binding Level}"
+                                  IsActive="{Binding IsSpeakingCommand}" />
+                    <Panel Grid.Column="1" VerticalAlignment="Bottom" Margin="0,0,3,3">
+                        <!-- Never disabled, and hidden only once the hold is over: a control that goes
+                             away under the finger gets no PointerReleased, which would strand the
+                             command mid-flight. BeginCommandAsync rejects a second command instead. -->
+                        <Button Name="CommandButton"
+                                Theme="{StaticResource PlainButton}" Classes="outlined"
+                                Content="{Binding CommandButtonText}"
+                                ToolTip.Tip="{Binding CommandButtonTooltip}">
+                            <Button.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                    <Binding Path="!Composer.HasText" />
+                                    <Binding Path="!IsClaudeWorking" />
+                                </MultiBinding>
+                            </Button.IsVisible>
+                        </Button>
+                        <Button Name="RunButton"
+                                Theme="{StaticResource PlainButton}" Classes="outlined"
+                                Content="Run"
+                                Command="{Binding Composer.SubmitCommand}"
+                                IsEnabled="{Binding !IsCommandActive}"
+                                IsVisible="{Binding Composer.HasText}"
+                                ToolTip.Tip="Claude edits the text. Enter does the same." />
+                    </Panel>
+                </Grid>
+            </Border>
+        </Border>
+
+        <Border Name="FooterBand" Grid.Row="4" Classes="band"
+                Classes.you="{Binding IsSpeakingCommand}" Classes.claude="{Binding IsClaudeWorking}" Padding="12,0,12,8">
+            <Grid Classes="column" ColumnDefinitions="*,Auto,Auto,Auto,Auto">
+                <TextBlock Classes="quiet" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="4,0,8,0"
+                           Text="{Binding FooterText}" ToolTip.Tip="{Binding FooterTooltip}" />
+                <Button Name="UpdateButton" Grid.Column="1" Theme="{StaticResource PlainButton}" Classes="small outlined"
+                        Command="{Binding UseVersionButtonCommand}"
+                        IsVisible="{Binding ShowsUpdate}"
+                        AutomationProperties.Name="{Binding VersionButtonText}"
+                        ToolTip.Tip="{Binding VersionButtonTooltip}">
+                    <!-- A preview's number is long, and the menu says it in full. -->
+                    <TextBlock Text="{Binding VersionButtonText}" MaxWidth="120" TextTrimming="CharacterEllipsis" />
+                </Button>
+                <Button Name="HistoryButton" Grid.Column="2" Theme="{StaticResource PlainButton}" Classes="small"
+                        Classes.on="{Binding IsHistoryOpen}"
+                        IsVisible="{Binding ShowsHistory}"
+                        Content="Edits" Command="{Binding ToggleHistoryCommand}"
+                        ToolTip.Tip="What Claude changed so far, and the way back to your original words." />
+                <Button Name="HotkeySwitch" Grid.Column="3" Theme="{StaticResource PlainButton}" Classes="small"
+                        Content="Hotkeys on"
+                        IsVisible="{Binding HotkeysEnabled}"
+                        Command="{Binding ToggleHotkeysCommand}"
+                        ToolTip.Tip="{Binding HotkeySwitchTooltip}" />
+                <Button Name="MoreButton" Grid.Column="4" Theme="{StaticResource PlainButton}" Classes="small"
+                        AutomationProperties.Name="More" ToolTip.Tip="Settings, hotkeys, updates">
+                    <StackPanel Orientation="Horizontal" Spacing="3">
+                        <Ellipse Width="3" Height="3" Fill="{StaticResource InkDimBrush}" />
+                        <Ellipse Width="3" Height="3" Fill="{StaticResource InkDimBrush}" />
+                        <Ellipse Width="3" Height="3" Fill="{StaticResource InkDimBrush}" />
+                    </StackPanel>
+                    <Button.Flyout>
+                        <MenuFlyout Placement="TopEdgeAlignedRight">
+                            <MenuItem Header="Settings file" Command="{Binding OpenConfigCommand}"
+                                      ToolTip.Tip="config.json: keyterms, dictionary, hotkeys, model, copy note. Save it and mumblr follows." />
+                            <MenuItem Header="{Binding HotkeyMenuText}" Command="{Binding ToggleHotkeysCommand}"
+                                      ToolTip.Tip="{Binding HotkeySwitchTooltip}" />
+                            <MenuItem Header="{Binding VersionButtonText}" Command="{Binding UseVersionButtonCommand}" />
+                            <MenuItem Header="Project page" Command="{Binding OpenProjectPageCommand}" />
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+            </Grid>
+        </Border>
+    </Grid>
 </Window>

@@ -135,33 +135,4 @@ public static class ShippedDefaults
         and workflow rules govern the repo, not this author's dictation.
         </mumblr_dictation_edit>
         """;
-
-    /// <summary>The prebuilt command of unreleased 0.1.3-pre (7ef13c0), label "Grammatik".</summary>
-    public const string Grammar013PreLabel = "Grammatik";
-    public const string Grammar013PreText =
-        "Mach Grammatik, Satzbau und Satzordnung ordentlich. Am Inhalt nichts aendern.";
-
-    /// <summary>The prebuilt command of 0.1.3 (05f3828), label "Grammatik".</summary>
-    public const string Grammar013Label = "Grammatik";
-    public const string Grammar013Text =
-        "Mach Grammatik, Satzbau und Satzordnung ordentlich. Am Inhalt nichts ändern.";
-
-    /// <summary>The prebuilt command of 0.1.4-0.1.6 (323679f), label "Grammar".</summary>
-    public const string Grammar014Label = "Grammar";
-    public const string Grammar014Text =
-        "Mach Grammatik, Satzbau und Satzordnung ordentlich. Am Inhalt nichts ändern.";
-
-    /// <summary>The prebuilt command of unreleased, between 0.1.6 and 0.2.0 (d5d0377), label "Grammar".</summary>
-    public const string GrammarEnglishFirstLabel = "Grammar";
-    public const string GrammarEnglishFirstText =
-        "Fix grammar, sentence structure and word order. Change nothing about the content, and keep the " +
-        "language of the text: it stays in the language it was dictated in, technical terms included.";
-
-    /// <summary>The prebuilt command of 0.2.0-pre, before the Prompt button (b07e5b3), label "Grammar".</summary>
-    public const string GrammarEnglishAloneLabel = "Grammar";
-    public const string GrammarEnglishAloneText =
-        "Fix grammar, sentence structure and word order. Change nothing about the content. Keep the lang" +
-        "uage as it is: the text stays in the language it was dictated in, and a technical term stays in" +
-        " the language it was said in.";
-
 }

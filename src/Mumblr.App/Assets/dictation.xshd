@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<!-- Markdown the way it looks on a dictation: emphasis by weight and slant, never by colour. The
+     definition AvaloniaEdit ships is made for white paper - maroon headings, dark blue quotes and
+     a light grey block behind every trailing space. Colours come from the window's theme. -->
+<SyntaxDefinition name="Dictation" extensions=".md" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <!-- Bold is a font of its own here, set in MainWindow. The weight that says nothing is what keeps
+       the editor from taking the colour for an empty one and skipping it. -->
+  <Color name="Heading" fontWeight="normal" />
+  <Color name="Strong" fontWeight="normal" />
+  <Color name="Emphasis" fontStyle="italic" />
+  <Color name="Quiet" foreground="#9AA5B3" />
+  <RuleSet>
+    <Rule color="Heading">^\#{1,6}\s.*</Rule>
+    <Rule color="Strong">\*\*[^*\s](?:[^*]*[^*\s])?\*\*</Rule>
+    <Rule color="Emphasis">(?&lt;![*\w])\*[^*\s](?:[^*]*[^*\s])?\*(?![*\w])</Rule>
+    <Rule color="Quiet">`[^`]+`</Rule>
+    <Rule color="Quiet">^&gt;.*</Rule>
+    <Rule color="Quiet">^\s*(?:[-*+]|\d+\.)(?=\s)</Rule>
+  </RuleSet>
+</SyntaxDefinition>

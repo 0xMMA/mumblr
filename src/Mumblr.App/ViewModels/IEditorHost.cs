@@ -10,8 +10,8 @@ namespace Mumblr.App.ViewModels;
 public interface IEditorHost
 {
     /// <summary>
-    /// Raised whenever the document changes, including while the user types. Without it the status
-    /// bar's character count only ever follows text mumblr wrote itself - and Idle, where the user
+    /// Raised whenever the document changes, including while the user types. Without it the
+    /// character count only ever follows text mumblr wrote itself - and Idle, where the user
     /// edits, is exactly where it would stand still.
     /// </summary>
     event Action? TextChanged;
@@ -23,6 +23,12 @@ public interface IEditorHost
     bool IsReadOnly { get; set; }
 
     void Insert(int offset, string text);
+
+    /// <summary>
+    /// Draws words that are not committed yet at the offset they will land on, without putting them
+    /// into the document. Empty takes them away.
+    /// </summary>
+    void ShowPartial(int offset, string text);
 
     Task<bool> CopyToClipboardAsync(string text);
 }

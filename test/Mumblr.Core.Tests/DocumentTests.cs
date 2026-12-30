@@ -218,7 +218,8 @@ public class ConfigStoreTests : IDisposable
         config.Stt.Languages = ["de", "en", "fr"];
         config.Claude.Model = "sonnet";
         config.Claude.HeaderPrompt = "Be terse.";
-        config.PrebuiltCommands = [new PrebuiltCommand { Label = "Shorter", Text = "Halve it." }];
+        config.Copy.SpeechToTextNote = false;
+        config.Copy.Note = "Spoken, not written.";
 
         store.Save(config);
         var reloaded = new ConfigStore(path).Load();
@@ -233,7 +234,17 @@ public class ConfigStoreTests : IDisposable
         reloaded.Stt.Languages.ShouldBe(["de", "en", "fr"]);
         reloaded.Claude.Model.ShouldBe("sonnet");
         reloaded.Claude.HeaderPrompt.ShouldBe("Be terse.");
-        reloaded.PrebuiltCommands!.Single().Label.ShouldBe("Shorter");
+        reloaded.Copy.SpeechToTextNote.ShouldBeFalse();
+        reloaded.Copy.ResolveNote().ShouldBe("Spoken, not written.");
+    }
+
+    [Fact]
+    public void The_shipped_note_is_not_written_into_the_file()
+    {
+        // A default that lands in every config.json can never be improved again.
+        new ConfigStore(path).Load().Copy.ResolveNote().ShouldBe(CopyConfig.DefaultNote);
+
+        File.ReadAllText(path).ShouldNotContain(CopyConfig.DefaultNote);
     }
 
     [Fact]
