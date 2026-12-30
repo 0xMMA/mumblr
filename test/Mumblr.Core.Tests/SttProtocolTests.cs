@@ -147,15 +147,19 @@ public class RealtimeSttProtocolTests
 
         var starting = engine.StartAsync(Options($"http://127.0.0.1:{port}"), token);
         using var call = await listener.AcceptTcpClientAsync(token);
+
+        // Not before the request is here. A line on which nothing was asked yet is kept by .NET for a while, and
+        // is no session.
+        var buffer = new byte[4096];
+        (await call.GetStream().ReadAsync(buffer, token)).ShouldBeGreaterThan(0);
         await engine.StopAsync(token);
 
         await Should.ThrowAsync<OperationCanceledException>(() => starting.WaitAsync(TimeSpan.FromSeconds(5), token));
-        var buffer = new byte[4096];
         try
         {
             while (await call.GetStream().ReadAsync(buffer, token).AsTask().WaitAsync(TimeSpan.FromSeconds(5), token) > 0)
             {
-                // The request it had sent. What counts is that the line is dead after it.
+                // The rest of the request. What counts is that the line is dead after it.
             }
         }
         catch (IOException)
