@@ -7,13 +7,13 @@ internal sealed class Pictures(Sample sample, string output)
 
     public async Task TakeAsync()
     {
-        using (var recorder = OnStage = new Recorder(sample, scale: 1.5, height: Layout.Window.Height - Stage.CaptionHeight))
+        using (var recorder = OnStage = new Recorder(sample, output, scale: 1.5, height: Layout.Window.Height - Stage.CaptionHeight))
             await recorder.ClipAsync(Path.Combine(output, "clip"));
-        using (var recorder = OnStage = new Recorder(sample, scale: 1.5, height: Layout.Window.Height - Stage.CaptionHeight, herdr: true, pinned: true))
+        using (var recorder = OnStage = new Recorder(sample, output, scale: 1.5, height: Layout.Window.Height - Stage.CaptionHeight, herdr: true, pinned: true))
             await recorder.HerdrClipAsync(Path.Combine(output, "herdr-clip"));
         OnStage = null;
 
-        using (var recorder = new Recorder(sample, scale: 2, height: 600))
+        using (var recorder = new Recorder(sample, output, scale: 2, height: 600))
         {
             await recorder.ViewModel.ToggleRecordingCommand.ExecuteAsync(null);
             // So that the clock in the picture has something to show.
@@ -35,7 +35,7 @@ internal sealed class Pictures(Sample sample, string output)
             await recorder.StillAsync(Path.Combine(output, "edited.png"));
         }
 
-        using (var recorder = new Recorder(sample, scale: 2, height: 420, herdr: true, pinned: true))
+        using (var recorder = new Recorder(sample, output, scale: 2, height: 420, herdr: true, pinned: true))
         {
             await recorder.SettleAsync();
             await recorder.ViewModel.ToggleRecordingCommand.ExecuteAsync(null);

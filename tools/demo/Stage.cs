@@ -21,7 +21,9 @@ internal sealed class Stage(double scale)
     private readonly SKImage icon = SKImage.FromEncodedData(AssetLoader.Open(new Uri("avares://mumblr/Assets/mumblr.png")));
     private readonly SKTypeface sans = Font("IBMPlexSans-Regular");
     private readonly SKTypeface sansMedium = Font("IBMPlexSans-Medium");
-    private readonly SKTypeface mono = SKTypeface.FromFamilyName("DejaVu Sans Mono");
+    private readonly SKTypeface mono = SKTypeface.FromFamilyName("DejaVu Sans Mono") is { FamilyName: "DejaVu Sans Mono" } found
+        ? found
+        : throw new InvalidOperationException("The terminal is drawn in DejaVu Sans Mono, which is not installed here.");
 
     private static SKTypeface Font(string name) =>
         SKTypeface.FromStream(AssetLoader.Open(new Uri($"avares://mumblr/Assets/Fonts/Regular/{name}.ttf")));

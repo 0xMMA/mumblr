@@ -44,7 +44,12 @@ At the bottom:
 
 ### Into herdr
 
-![Somebody dictates two sentences and clicks To herdr while still recording: the text is in the terminal's input, the page is empty again, and Enter sends it](assets/demo-herdr.webp)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/demo-herdr-still.webp">
+  <img src="assets/demo-herdr.webp" alt="Somebody dictates two sentences and clicks To herdr while still recording: the text is in the terminal's input, the page is empty again, and Enter sends it" />
+</picture>
+
+<sub>The real window, staged. The terminal is a mock-up and not what herdr looks like.</sub>
 
 If [herdr](https://herdr.dev) is installed on the same computer, there is a second button next to
 Copy. **To herdr** puts what Copy would take into the pane you are looking at there, also when that

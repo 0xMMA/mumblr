@@ -10,7 +10,10 @@
 mumblr writes down what you say, as markdown in the folder you start it from, and lets your own Claude
 Code edit it. A narrow window that stands beside your terminal. Free for Windows (x64).
 
-![mumblr beside a terminal: somebody dictates three loose sentences about a checkout, runs /prompt, gets them back as a prompt with constraints and open questions, copies it and pastes it into a coding agent](docs/assets/demo.webp)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/demo-still.webp">
+  <img src="docs/assets/demo.webp" alt="mumblr beside a terminal: somebody dictates a few loose sentences about a checkout, runs /prompt, gets them back as a prompt with constraints and open questions, copies it and pastes it into a coding agent" />
+</picture>
 
 <sub>The real window and what Claude really answered, staged and sped up. The terminal is a mock-up.</sub>
 

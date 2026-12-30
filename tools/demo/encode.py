@@ -30,6 +30,8 @@ def clip(source: pathlib.Path, target: pathlib.Path) -> None:
             images.append(image)
             durations.append(length)
 
+    # For whoever has asked for no motion: how it ends.
+    images[-1].save(target.with_name(f"{target.stem}-still.webp"), "WEBP", quality=85, method=6)
     images[0].save(target, "WEBP", save_all=True, append_images=images[1:], duration=durations, loop=0,
                    quality=82, method=4, minimize_size=True)
     print(f"{target.name}: {images[0].width}x{images[0].height}, {len(images)} frames, {sum(durations) / 1000:.1f} s, "

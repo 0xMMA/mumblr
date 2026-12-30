@@ -10,7 +10,7 @@ namespace Mumblr.Demo;
 
 internal sealed class Microphones : IAudioDeviceEnumerator
 {
-    private readonly AudioDeviceInfo device = new("1", "Microphone (Yeti X)");
+    private readonly AudioDeviceInfo device = new("1", "Microphone (Headset)");
     public IReadOnlyList<AudioDeviceInfo> GetCaptureDevices() => [device];
     public AudioDeviceInfo? Find(string? id) => id == "1" ? device : null;
 }
@@ -73,8 +73,13 @@ internal sealed class NoUpdates : IUpdateService
 internal sealed class Herdr(bool installed) : IHerdr
 {
     public bool IsInstalled() => installed;
-    public Task<HerdrResult> PasteAsync(string text, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new HerdrResult(true, "Sent to claude in web-shop"));
+    public string? Pasted { get; private set; }
+
+    public Task<HerdrResult> PasteAsync(string text, CancellationToken cancellationToken = default)
+    {
+        Pasted = text;
+        return Task.FromResult(new HerdrResult(true, "Sent to claude in web-shop"));
+    }
 }
 
 internal sealed class NoWatcher : IDisposable

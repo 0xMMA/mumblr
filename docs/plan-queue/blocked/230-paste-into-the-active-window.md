@@ -31,8 +31,8 @@ front before mumblr was clicked. If that one is herdr, it goes the way it goes n
 - A window that runs as administrator does not take input from one that does not, and `SendInput` does not say
   so: neither its return value nor `GetLastError` names the reason
   (https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput). It has to be asked
-  beforehand, from the process the window belongs to. Wispr Flow asks its users to run it as administrator,
-  which mumblr should not: Claude runs underneath it.
+  beforehand, from the process the window belongs to. For such a window Wispr Flow has its users start it as
+  administrator too, which mumblr should not: Claude runs underneath it.
 - The text need not end up in the clipboard history: `ExcludeClipboardContentFromMonitorProcessing`
   (https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats).
 - What mumblr has already: bringing a window to the front, not doing so for somebody who has moved on, and

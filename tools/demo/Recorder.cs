@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using Mumblr.App.Hotkeys;
 using Mumblr.App.ViewModels;
@@ -18,14 +19,16 @@ namespace Mumblr.Demo;
 /// <summary>Works the real window the way a user does, and keeps what it looks like meanwhile.</summary>
 internal sealed class Recorder : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("mumblr-demo-").FullName;
+    private readonly string root;
     private readonly Random random = new(3);
     private readonly Sample sample;
     private readonly LevelTrace trace;
 
-    public Recorder(Sample sample, double scale, double height, bool herdr = false, bool pinned = false)
+    public Recorder(Sample sample, string output, double scale, double height, bool herdr = false, bool pinned = false)
     {
         this.sample = sample;
+        // In there and not in the temp folder: whoever clears the one up has the other gone too.
+        root = Path.Combine(output, Path.GetRandomFileName());
         var workspace = Path.Combine(root, "web-shop");
         Directory.CreateDirectory(workspace);
         var store = new ConfigStore(Path.Combine(root, "config.json"));
@@ -39,7 +42,7 @@ internal sealed class Recorder : IDisposable
         Window = new() { Width = Layout.Window.Width, Height = height };
         ViewModel = new(workspace, Window, store, new Microphones(), new Capture(), new NullHotkeyService(), Claude, Speech, new NoUpdates(),
             // Examples, never the skills of whoever runs this: the menu is in the picture.
-            skills: new SkillCatalog(sample.ClaudeDirectory), fileWatcherFactory: (_, _, _) => new NoWatcher(), herdr: new Herdr(herdr));
+            skills: new SkillCatalog(sample.ClaudeDirectory), fileWatcherFactory: (_, _, _) => new NoWatcher(), herdr: Herdr = new Herdr(herdr));
         Window.DataContext = ViewModel;
         Window.Show();
         Window.SetRenderScaling(scale);
@@ -50,6 +53,7 @@ internal sealed class Recorder : IDisposable
     public Stage Stage { get; }
     public Speech Speech { get; } = new();
     public Claude Claude { get; }
+    public Herdr Herdr { get; }
     public MainWindow Window { get; }
     public MainViewModel ViewModel { get; }
 
@@ -104,7 +108,8 @@ internal sealed class Recorder : IDisposable
     private const int FramesPerSecond = 15;
     private string? reel;
     private TaskCompletionSource? cut;
-    private readonly Stopwatch clock = new();
+    private readonly Stopwatch sinceLast = new();
+    private readonly List<(double Due, TaskCompletionSource Done)> waiting = [];
     private readonly List<Task> writing = [];
     private readonly List<object> frames = [];
     private Pointer pointer = new(860, 470, 0);
@@ -119,52 +124,51 @@ internal sealed class Recorder : IDisposable
     {
         Directory.CreateDirectory(directory);
         await SettleAsync();
-        clock.Start();
         reel = directory;
 
-        await Task.Delay(500);
+        await WaitAsync(500);
         Say([], "Say what you want");
         await ClickAsync("RecordButton");
         speaking = true;
-        await Task.Delay(250);
+        await WaitAsync(250);
         foreach (var sentence in sample.Spoken)
             await SpeakAsync(sentence);
-        await Task.Delay(350);
+        await WaitAsync(350);
         speaking = false;
         await ClickAsync("RecordButton", 380);
-        await Task.Delay(500);
+        await WaitAsync(500);
 
         await ClickAsync("Composer");
         Say(["/prompt"], "Claude turns it into a prompt");
         foreach (var letter in "/prompt")
         {
             Window.KeyTextInput(letter.ToString());
-            await Task.Delay(letter == '/' ? 650 : 95);
+            await WaitAsync(letter == '/' ? 650 : 95);
         }
 
-        await Task.Delay(350);
+        await WaitAsync(350);
         Say(["/prompt", "Enter"], "Claude turns it into a prompt");
         Window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
         Window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
-        await Task.Delay(1700);
+        await WaitAsync(1700);
         Claude.Answer.SetResult();
-        await Task.Delay(3000);
+        await WaitAsync(3000);
 
         Say([], "Copy it");
         await ClickAsync("CopyButton", 700);
-        await Task.Delay(600);
+        await WaitAsync(600);
         await GlideAsync(300, 420, 650);
         clickedAt = Now;
         terminalIsActive = true;
-        await Task.Delay(300);
+        await WaitAsync(300);
         Say(["Ctrl", "V"], "Paste it into your agent");
-        await Task.Delay(450);
-        pasted = $"{CopyConfig.DefaultNote}\n\n{sample.Prompt}";
-        await Task.Delay(1900);
+        await WaitAsync(450);
+        pasted = await Window.Clipboard!.TryGetTextAsync() ?? throw new InvalidOperationException("Copy has copied nothing.");
+        await WaitAsync(1900);
         Say(["Enter"], "Paste it into your agent");
-        await Task.Delay(350);
+        await WaitAsync(350);
         sent = true;
-        await Task.Delay(2600);
+        await WaitAsync(2600);
         await CutAsync();
     }
 
@@ -176,27 +180,26 @@ internal sealed class Recorder : IDisposable
         ViewModel.ShowHerdr = _ => terminalIsActive = true;
         await ViewModel.HerdrSearch;
         await SettleAsync();
-        clock.Start();
         reel = directory;
 
-        await Task.Delay(500);
+        await WaitAsync(500);
         Say([], "Say what you want");
         await ClickAsync("RecordButton");
         speaking = true;
-        await Task.Delay(250);
+        await WaitAsync(250);
         await SpeakAsync(Errand[0]);
         await SpeakAsync(Errand[1]);
-        await Task.Delay(300);
+        await WaitAsync(300);
 
         Say([], "One click: stop, send, go there");
         await ClickAsync("HerdrButton", 600);
         speaking = false;
-        pasted = $"{CopyConfig.DefaultNote}\n\n{string.Join(" ", Errand)}";
-        await Task.Delay(1900);
+        pasted = Herdr.Pasted ?? throw new InvalidOperationException("Nothing has arrived in herdr.");
+        await WaitAsync(1900);
         Say(["Enter"], "The only key you press");
-        await Task.Delay(700);
+        await WaitAsync(700);
         sent = true;
-        await Task.Delay(2600);
+        await WaitAsync(2600);
         await CutAsync();
     }
 
@@ -217,7 +220,18 @@ internal sealed class Recorder : IDisposable
         await File.WriteAllTextAsync(Path.Combine(directory, "frames.json"), JsonSerializer.Serialize(new { frames, end = Now }));
     }
 
-    private double Now => clock.Elapsed.TotalSeconds;
+    /// <summary>
+    /// The time in the scene. It goes by frames and not by the clock, so a frame that takes long to draw does not
+    /// make the pointer jump.
+    /// </summary>
+    private double Now => frames.Count / (double)FramesPerSecond;
+
+    private Task WaitAsync(int milliseconds)
+    {
+        var done = new TaskCompletionSource();
+        waiting.Add((Now + milliseconds / 1000.0, done));
+        return done.Task;
+    }
 
     /// <summary>
     /// Takes the next frame when it is due. Called from the main loop and not by the dispatcher: a key sent to a
@@ -231,13 +245,15 @@ internal sealed class Recorder : IDisposable
             cut.TrySetResult();
         }
 
-        if (reel is not { } directory || Now < frames.Count / (double)FramesPerSecond)
+        // Not faster than the clock either: the countdown on the card and the time of the take are the app's own.
+        if (reel is not { } directory || (sinceLast.IsRunning && sinceLast.Elapsed.TotalSeconds < 1.0 / FramesPerSecond))
             return;
+
+        sinceLast.Restart();
 
         if (speaking)
             Voice(3);
 
-        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         var at = Now;
         using var window = Stage.Pixels(Window.CaptureRenderedFrame()!);
         var picture = Stage.Scene(window, Window.Title!, new(terminal, pasted, answer, terminalIsActive, sent, at % 1.06 < 0.53),
@@ -250,6 +266,12 @@ internal sealed class Recorder : IDisposable
             using (picture)
                 Save(picture, Path.Combine(directory, name));
         }));
+
+        foreach (var wait in waiting.Where(wait => wait.Due <= Now + 0.001).ToList())
+        {
+            waiting.Remove(wait);
+            wait.Done.SetResult();
+        }
     }
 
     private void Say(string[] keys, string text)
@@ -266,13 +288,13 @@ internal sealed class Recorder : IDisposable
         for (var i = 1; i <= words.Length; i += 2)
         {
             Speech.Hear(string.Join(" ", words.Take(i)));
-            await Task.Delay(125);
+            await WaitAsync(125);
         }
 
         Speech.Hear(sentence);
-        await Task.Delay(180);
+        await WaitAsync(180);
         Speech.Write(sentence);
-        await Task.Delay(120);
+        await WaitAsync(120);
     }
 
     private async Task ClickAsync(string control, int milliseconds = 550)
@@ -280,10 +302,10 @@ internal sealed class Recorder : IDisposable
         var target = Window.FindControl<Control>(control) ?? throw new InvalidOperationException($"There is no {control} any more.");
         var middle = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), Window)!.Value;
         await GlideAsync(Layout.Window.Left + (float)middle.X, Layout.Window.Top + Stage.CaptionHeight + (float)middle.Y, milliseconds);
-        await Task.Delay(90);
+        await WaitAsync(90);
         clickedAt = Now;
         Window.MouseDown(middle, MouseButton.Left);
-        await Task.Delay(60);
+        await WaitAsync(60);
         Window.MouseUp(middle, MouseButton.Left);
     }
 
@@ -292,11 +314,11 @@ internal sealed class Recorder : IDisposable
         var (from, start) = (pointer, Now);
         for (double t = 0; t < 1;)
         {
+            await WaitAsync(1);
             t = Math.Min(1, (Now - start) * 1000 / milliseconds);
             var eased = (float)(t < 0.5 ? 2 * t * t : 1 - Math.Pow(-2 * t + 2, 2) / 2);
             pointer = new(from.X + (x - from.X) * eased, from.Y + (y - from.Y) * eased, 0);
             Window.MouseMove(new Point(pointer.X - Layout.Window.Left, pointer.Y - Layout.Window.Top - Stage.CaptionHeight));
-            await Task.Delay(15);
         }
     }
 }

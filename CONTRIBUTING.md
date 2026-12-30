@@ -37,7 +37,7 @@ need to run them for a pull request; say so if you changed a request or a shippe
 | `src/Mumblr.App` | The Avalonia window, WASAPI capture, Windows hotkeys, updates through Velopack. |
 | `test/Mumblr.Core.Tests` | Unit tests of the core |
 | `test/Mumblr.App.Tests` | Headless tests of the view model and the real window |
-| `tools/demo` | Makes the pictures and clips in `docs/assets`, without a display and without a call to anybody |
+| `tools/demo` | Makes the pictures and clips in `docs/assets`, without a display and without a call to ElevenLabs or Claude. Linux or WSL. |
 
 ## What a pull request needs
 
