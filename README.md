@@ -17,6 +17,20 @@ Code edit it. A narrow window that stands beside your terminal. Free for Windows
 
 <sub>The real window and what Claude really answered, staged and sped up. The terminal is a mock-up.</sub>
 
+<details>
+<summary><b>If you use herdr: one click instead of copy and paste</b></summary>
+<br>
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/demo-herdr-still.webp">
+  <img src="docs/assets/demo-herdr.webp" alt="Somebody dictates two sentences and clicks To herdr while still recording: the text is in the terminal's input, the page is empty again, and Enter sends it" />
+</picture>
+
+<sub>The real window, staged. The terminal is a mock-up and not what herdr looks like. The button is only there
+if herdr is installed.</sub>
+
+</details>
+
 ## What it does
 
 - **Dictate.** Press Record and talk. The text appears while you speak, and German with English technical
@@ -27,8 +41,8 @@ Code edit it. A narrow window that stands beside your terminal. Free for Windows
   what you left open as questions. `/` also offers your own Claude Code skills and commands.
 - **Hand it over.** **Copy** puts one short line in front, so the agent knows that it was spoken. If you use
   [herdr](https://herdr.dev), one click on **To herdr** ends the recording, puts the text into the pane you
-  are looking at, also on a machine over SSH, and takes you there. Enter is the only key you press:
-  [see it](docs/guide.md#into-herdr).
+  are looking at, also on a machine over SSH, and takes you there. Enter is the only key you press
+  ([more](docs/guide.md#into-herdr)).
 - **Keep it at hand.** The pin holds the window in front of all others.
 
 ## Install

@@ -10,6 +10,9 @@ With the pin, mumblr floats over the desktop while the work happens elsewhere. "
 program. The general form is one button that puts the text where the user last was: the window that was in
 front before mumblr was clicked. If that one is herdr, it goes the way it goes now, through the CLI.
 
+It is also what somebody without herdr is missing: one terminal with Claude Code in it, and no button that
+leads there, only Copy.
+
 ## Acceptance
 - [ ] Settled with Michael first: whether the button names its target, and whether it replaces "To herdr".
 - [ ] The target is the last window in front that was not mumblr, and it is still there.
@@ -21,6 +24,8 @@ front before mumblr was clicked. If that one is herdr, it goes the way it goes n
 ## Decisions
 - Michael brought it up in December 2026 and put the herdr button first.
 - 2026-12-30: herdr is enough for him for now. Looked into, not to be built until he asks.
+- 2026-12-30: he sees it as a larger feature of its own, for the people who do not use herdr, and wants it at
+  the back of the list.
 
 ## What others do, and what Windows allows (2026-12-30)
 - The usual way is the clipboard and a simulated paste. Handy has it as a setting per user: Ctrl+V in general,
