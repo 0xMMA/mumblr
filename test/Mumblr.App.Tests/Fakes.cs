@@ -439,8 +439,26 @@ public sealed class FakeHerdr : Mumblr.Core.Herdr.IHerdr
 
     public bool IsInstalled() => Installed;
 
-    public async Task<Mumblr.Core.Herdr.HerdrResult> PasteAsync(string text, CancellationToken cancellationToken = default)
+    /// <summary>For a machine that is slow to say which pane it is.</summary>
+    public TaskCompletionSource? LookGate { get; set; }
+
+    /// <summary>What was found beforehand, and with it what each paste was given.</summary>
+    public List<Mumblr.Core.Herdr.HerdrTarget> Found { get; } = [];
+    public List<Mumblr.Core.Herdr.HerdrTarget?> Targets { get; } = [];
+
+    public async Task<Mumblr.Core.Herdr.HerdrTarget> FindTargetAsync(CancellationToken cancellationToken = default)
     {
+        Found.Add(new());
+        var found = Found[^1];
+        if (LookGate is not null)
+            await LookGate.Task;
+
+        return found;
+    }
+
+    public async Task<Mumblr.Core.Herdr.HerdrResult> PasteAsync(string text, Mumblr.Core.Herdr.HerdrTarget? target = null, CancellationToken cancellationToken = default)
+    {
+        Targets.Add(target);
         if (Gate is not null)
             await Gate.Task;
 

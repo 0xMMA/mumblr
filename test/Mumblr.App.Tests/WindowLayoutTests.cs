@@ -20,6 +20,8 @@ namespace Mumblr.App.Tests;
 public sealed class WindowLayoutTests : IDisposable
 {
     private readonly string workspace = Path.Combine(Path.GetTempPath(), $"mumblr-{Guid.NewGuid():N}");
+    private readonly FakeSttEngineFactory engines = new();
+    private readonly FakeHerdr herdr = new() { Installed = true };
     private MainViewModel? viewModel;
     private MainWindow? window;
 
@@ -47,10 +49,10 @@ public sealed class WindowLayoutTests : IDisposable
         window = new MainWindow();
         viewModel = new MainViewModel(
             workspace, window, store, devices, new FakeCapture(), new FakeHotkeyService(),
-            new FakeClaudeRunner(), new FakeSttEngineFactory(), new FakeUpdateService(),
+            new FakeClaudeRunner(), engines, new FakeUpdateService(),
             skills: new FakeSkills(),
             fileWatcherFactory: (_, _, _) => new NoWatcher(),
-            herdr: new FakeHerdr { Installed = true });
+            herdr: herdr);
 
         window.DataContext = viewModel;
         if (width is not null)
@@ -124,6 +126,43 @@ public sealed class WindowLayoutTests : IDisposable
         Settle();
         Controls(window).Select(c => c.Name).ShouldContain("ClearButton");
         ShouldFit(window);
+    }
+
+    [AvaloniaFact]
+    public async Task The_first_row_holds_still_on_the_way_to_herdr()
+    {
+        // The narrowest window, and the word on Record at its longest.
+        var window = Show(400);
+        await viewModel!.ToggleRecordingCommand.ExecuteAsync(null);
+        engines.Last!.Commit("Der Text.");
+        Settle();
+        engines.Last!.StopGate = new();
+        herdr.Gate = new();
+        var button = window.FindControl<Button>("HerdrButton")!;
+        var width = button.Bounds.Width;
+        var time = window.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == viewModel.RecordingTime && t.IsEffectivelyVisible);
+
+        var sending = viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        Settle();
+        viewModel.RecordButtonText.ShouldBe("Stopping");
+        viewModel.HerdrButtonText.ShouldBe("Writing\u2026");
+        button.Bounds.Width.ShouldBe(width);
+        ShouldFit(window);
+        time.Text = "1:23:45";
+        Settle();
+        time.TextLayout.Width.ShouldBeLessThanOrEqualTo(time.Bounds.Width + 0.5);
+
+        engines.Last!.StopGate!.SetResult();
+        await Task.Yield();
+        Settle();
+        viewModel.HerdrButtonText.ShouldBe("Sending\u2026");
+        button.Bounds.Width.ShouldBe(width);
+
+        herdr.Gate.SetResult();
+        await sending;
+        Settle();
+        viewModel.HerdrButtonText.ShouldBe("Sent");
+        button.Bounds.Width.ShouldBe(width);
     }
 
     [AvaloniaFact]

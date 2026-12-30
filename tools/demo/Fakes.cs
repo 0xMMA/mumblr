@@ -75,7 +75,9 @@ internal sealed class Herdr(bool installed) : IHerdr
     public bool IsInstalled() => installed;
     public string? Pasted { get; private set; }
 
-    public Task<HerdrResult> PasteAsync(string text, CancellationToken cancellationToken = default)
+    public Task<HerdrTarget> FindTargetAsync(CancellationToken cancellationToken = default) => Task.FromResult(new HerdrTarget());
+
+    public Task<HerdrResult> PasteAsync(string text, HerdrTarget? target = null, CancellationToken cancellationToken = default)
     {
         Pasted = text;
         return Task.FromResult(new HerdrResult(true, "Sent to claude in web-shop"));

@@ -3014,7 +3014,7 @@ public sealed class MainViewModelTests : IDisposable
 
         var sending = viewModel.SendToHerdrCommand.ExecuteAsync(null);
         await PumpAsync();
-        viewModel.HerdrButtonText.ShouldBe("Sending\u2026");
+        viewModel.HerdrButtonText.ShouldBe("Writing\u2026");
         herdr.Pasted.ShouldBeEmpty();
 
         engines.Last!.Commit("und der Schluss.");
@@ -3023,6 +3023,57 @@ public sealed class MainViewModelTests : IDisposable
 
         viewModel.IsRecording.ShouldBeFalse();
         herdr.Pasted.ShouldBe(["Der Anfang und der Schluss."]);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Where_it_goes_is_asked_while_the_last_words_are_on_their_way(bool userWasAway)
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        engines.Last!.Commit("Der Text.");
+        await PumpAsync();
+        var closing = new TaskCompletionSource();
+        engines.Last!.StopGate = closing;
+
+        var sending = viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        await PumpAsync();
+        herdr.Found.Count.ShouldBe(1);
+        herdr.Targets.ShouldBeEmpty();
+
+        // Over there it takes one key to be in another pane.
+        if (userWasAway)
+        {
+            viewModel.WindowActivated(false);
+            viewModel.WindowActivated(true);
+        }
+
+        closing.SetResult();
+        await sending;
+
+        herdr.Targets.ShouldBe([userWasAway ? null : herdr.Found[0]]);
+    }
+
+    [AvaloniaFact]
+    public async Task The_last_words_do_not_go_out_before_it_is_known_where_to()
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        engines.Last!.Commit("Der Text.");
+        await PumpAsync();
+        herdr.LookGate = new();
+
+        var sending = viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        await PumpAsync();
+        viewModel.IsRecording.ShouldBeFalse();
+        viewModel.HerdrButtonText.ShouldBe("Sending\u2026");
+        herdr.Targets.ShouldBeEmpty();
+
+        herdr.LookGate.SetResult();
+        await sending;
+
+        herdr.Targets.ShouldBe([herdr.Found[0]]);
     }
 
     [AvaloniaFact]

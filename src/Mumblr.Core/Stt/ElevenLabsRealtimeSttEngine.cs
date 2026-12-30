@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -26,7 +27,19 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
     private ClientWebSocket? socket;
     private CancellationTokenSource? receiveCts;
     private Task? receiveLoop;
-    private TaskCompletionSource? finalSegmentSignal;
+
+    /// <summary>What the server still sends once it was told to commit. Null while the take is running.</summary>
+    private LastWords? lastWords;
+
+    /// <summary>All words are in and the line is being cut. What happens to it now is nobody's failure.</summary>
+    private volatile bool saidGoodbye;
+
+    /// <summary>
+    /// How long a second segment may take behind the first, and how long after the stop one may still come.
+    /// Measured: 45 ms behind it, and 140 to 230 ms after the stop.
+    /// </summary>
+    internal (TimeSpan BehindTheFirst, TimeSpan AfterTheStop) Patience { get; set; } =
+        (TimeSpan.FromMilliseconds(120), TimeSpan.FromMilliseconds(300));
 
     public ElevenLabsRealtimeSttEngine(Func<string>? apiKeyFactory = null, Func<ClientWebSocket>? socketFactory = null)
     {
@@ -106,7 +119,7 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
         if (ws is null)
             return;
 
-        finalSegmentSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var last = lastWords = new LastWords();
 
         try
         {
@@ -121,20 +134,16 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
                 }
 
                 await SendChunkAsync(ws, tail, commit: true, cancellationToken).ConfigureAwait(false);
+                var stoppedAt = Stopwatch.GetTimestamp();
 
-                // Give the transcriber a moment to send the last committed segment.
-                using var grace = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                grace.CancelAfter(TimeSpan.FromSeconds(5));
-                try
+                // Nothing within five seconds: everything already committed is in the buffer.
+                if (await ArrivesAsync(last.First, TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false))
                 {
-                    await finalSegmentSignal.Task.WaitAsync(grace.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    // No final segment arrived. Everything already committed is in the buffer.
+                    var rest = Patience.AfterTheStop - Stopwatch.GetElapsedTime(stoppedAt);
+                    await ArrivesAsync(last.All, rest > Patience.BehindTheFirst ? rest : Patience.BehindTheFirst, cancellationToken).ConfigureAwait(false);
                 }
 
-                await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None).ConfigureAwait(false);
+                await SayGoodbyeAsync(ws).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -153,6 +162,37 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
             receiveCts = null;
             receiveLoop = null;
             ws.Dispose();
+        }
+    }
+
+    private static async Task<bool> ArrivesAsync(Task words, TimeSpan within, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await words.WaitAsync(within, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Says that this is the end and does not wait for the reply. It takes as long as the way there and back,
+    /// and now and then the server just hangs up, which made a failure of a take that was complete.
+    /// </summary>
+    private async Task SayGoodbyeAsync(ClientWebSocket ws)
+    {
+        saidGoodbye = true;
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        try
+        {
+            await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", limit.Token).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Then the line is gone already.
         }
     }
 
@@ -209,11 +249,12 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
         }
         catch (Exception ex)
         {
-            Failed?.Invoke(ex);
+            if (!saidGoodbye)
+                Failed?.Invoke(ex);
         }
         finally
         {
-            finalSegmentSignal?.TrySetResult();
+            lastWords?.NoMore();
         }
     }
 
@@ -240,7 +281,7 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
             case "committed_transcript_with_timestamps":
                 if (!string.IsNullOrWhiteSpace(message.Text))
                     SegmentCommitted?.Invoke(message.Text.Trim());
-                finalSegmentSignal?.TrySetResult();
+                lastWords?.Heard(message.Text);
                 break;
 
             case "session_started":
@@ -250,6 +291,34 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
                 if (message.Error is { Length: > 0 })
                     Failed?.Invoke(new InvalidOperationException($"ElevenLabs realtime error ({message.Type}): {message.Error}"));
                 break;
+        }
+    }
+
+    /// <summary>
+    /// The server answers the commit at the stop with a segment, an empty one when there was nothing left to
+    /// say. A pause just before the stop makes it commit on its own as well, and that one arrives first: taken
+    /// for the answer, it would cut off what was said after the pause.
+    /// </summary>
+    private sealed class LastWords
+    {
+        private readonly TaskCompletionSource first = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource all = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task First => first.Task;
+
+        /// <summary>Only when it is certain. One segment with words in it can be either of the two.</summary>
+        public Task All => all.Task;
+
+        public void Heard(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text) || !first.TrySetResult())
+                NoMore();
+        }
+
+        public void NoMore()
+        {
+            all.TrySetResult();
+            first.TrySetResult();
         }
     }
 

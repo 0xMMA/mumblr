@@ -129,6 +129,70 @@ public sealed class MainWindowTests : IDisposable
         window.Title.ShouldNotContain("Recording");
     }
 
+    // ---------------------------------------------------------------- too early for herdr
+
+    /// <summary>
+    /// Enter is what comes after To herdr, over there. Whoever presses it before the text has arrived is still in
+    /// this window, and it must not mean anything here: no line in the text, no second paste, no new take.
+    /// </summary>
+    [AvaloniaTheory]
+    [InlineData(PhysicalKey.Enter, true)]
+    [InlineData(PhysicalKey.NumPadEnter, true)]
+    [InlineData(PhysicalKey.Space, true)]
+    [InlineData(PhysicalKey.Enter, false)]
+    public async Task A_key_pressed_too_early_for_herdr_does_nothing_here(PhysicalKey key, bool arrives)
+    {
+        herdr.Installed = true;
+        herdr.Result = new(arrives, "herdr says something");
+        var (window, viewModel) = Open();
+        await viewModel.HerdrSearch;
+        viewModel.CopiesNote = false;
+        // Its window does not come, so the user is still here after all of it.
+        viewModel.ShowHerdr = _ => false;
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        engines.Last!.Commit("Der Anfang");
+        await PumpAsync();
+        var (words, arrival) = (new TaskCompletionSource(), new TaskCompletionSource());
+        engines.Last!.StopGate = words;
+        herdr.Gate = arrival;
+
+        async Task PressAsync(string button, string text, int pasted)
+        {
+            viewModel.HerdrButtonText.ShouldBe(button);
+            for (var i = 0; i < 2; i++)
+            {
+                window.KeyPressQwerty(key, RawInputModifiers.None);
+                window.KeyReleaseQwerty(key, RawInputModifiers.None);
+                await PumpAsync();
+            }
+
+            viewModel.HerdrButtonText.ShouldBe(button);
+            window.Text.ShouldBe(text);
+            herdr.Pasted.Count.ShouldBe(pasted);
+            engines.Created.Count.ShouldBe(1);
+            claude.Calls.ShouldBeEmpty();
+        }
+
+        var at = Middle(window.FindControl<Button>("HerdrButton")!, window);
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        await PumpAsync();
+        await PressAsync("Writing\u2026", "Der Anfang", 0);
+
+        engines.Last!.Commit("und der Schluss.");
+        await PumpAsync();
+        await PressAsync("Writing\u2026", "Der Anfang und der Schluss.", 0);
+
+        words.SetResult();
+        await PumpAsync();
+        await PressAsync("Sending\u2026", "Der Anfang und der Schluss.", 0);
+
+        arrival.SetResult();
+        await PumpAsync();
+        await PressAsync(arrives ? "Sent" : "To herdr", arrives ? "" : "Der Anfang und der Schluss.", 1);
+        viewModel.IsRecording.ShouldBeFalse();
+    }
+
     // ---------------------------------------------------------------- the footer and the way out
 
     private static Point Middle(Control control, Visual window) =>

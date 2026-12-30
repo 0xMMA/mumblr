@@ -54,7 +54,8 @@ At the bottom:
 If [herdr](https://herdr.dev) is installed on the same computer, there is a second button next to
 Copy. **To herdr** puts what Copy would take into the pane you are looking at there, also when that
 pane is on one of the machines you have connected over SSH. Pressed during a recording it stops the
-recording first and waits for the last words.
+recording first and waits for the last words: the button reads **Writing...** until they are there, and
+**Sending...** from then on.
 
 The text arrives as a paste and stays in the input, and the window herdr runs in comes to the front.
 mumblr never presses Enter: you read it over there and send it yourself, with that one key. If you

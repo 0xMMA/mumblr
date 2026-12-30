@@ -13,7 +13,23 @@ public interface IHerdr
     /// <summary>Looks along the whole PATH, which can hold a network drive that is asleep. Not for the UI thread.</summary>
     bool IsInstalled();
 
-    Task<HerdrResult> PasteAsync(string text, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// The first half of <see cref="PasteAsync"/>, for somebody who knows that there will be a text and does not
+    /// have it yet. Never throws: what is in the way comes out of the paste.
+    /// </summary>
+    Task<HerdrTarget> FindTargetAsync(CancellationToken cancellationToken = default);
+
+    /// <param name="target">Found beforehand. Without one, or with one that is too old, it is looked for now.</param>
+    Task<HerdrResult> PasteAsync(string text, HerdrTarget? target = null, CancellationToken cancellationToken = default);
+}
+
+/// <summary>The pane the user was looking at a moment ago, or why there was none to write into.</summary>
+public sealed class HerdrTarget
+{
+    internal string? Problem { get; init; }
+    internal HerdrClient.Machine? Machine { get; init; }
+    internal HerdrClient.Pane? Pane { get; init; }
+    internal long FoundAt { get; init; }
 }
 
 /// <summary>One call of the herdr CLI: its arguments in, its exit code and output back.</summary>
@@ -30,30 +46,60 @@ public sealed class HerdrClient : IHerdr
     /// <summary>Windows ends a command line at 32767 characters, and quoting can double a text.</summary>
     private const int ChunkLength = 12_000;
 
+    /// <summary>
+    /// After that an agent can have begun to ask something, and would take the text for the answer. A long take
+    /// in Batch is worked on for longer than this.
+    /// </summary>
+    private static readonly TimeSpan TargetLifetime = TimeSpan.FromSeconds(2);
+
     private readonly Func<string?> find;
     private readonly HerdrCall call;
+    private readonly TimeProvider time;
 
-    public HerdrClient(Func<string?> find, HerdrCall call)
+    public HerdrClient(Func<string?> find, HerdrCall call, TimeProvider? time = null)
     {
         this.find = find;
         this.call = call;
+        this.time = time ?? TimeProvider.System;
     }
 
     public static HerdrClient Default() => new(HerdrProcess.Find, HerdrProcess.CallAsync);
 
     public bool IsInstalled() => find() is not null;
 
-    public async Task<HerdrResult> PasteAsync(string text, CancellationToken cancellationToken = default)
+    public async Task<HerdrTarget> FindTargetAsync(CancellationToken cancellationToken = default)
     {
         try
         {
             var machine = await SelectedMachineAsync(cancellationToken).ConfigureAwait(false);
             var pane = await FocusedPaneAsync(machine, cancellationToken).ConfigureAwait(false);
 
-            // An open question takes keys as its answer, and nobody would see which one.
-            if (pane.Status == "blocked")
-                return new(false, $"{pane.Name} is waiting for an answer from you. Give it first, then send.");
+            return new()
+            {
+                Machine = machine,
+                Pane = pane,
+                // An open question takes keys as its answer, and nobody would see which one.
+                Problem = pane.Status == "blocked" ? $"{pane.Name} is waiting for an answer from you. Give it first, then send." : null,
+                FoundAt = time.GetTimestamp(),
+            };
+        }
+        catch (HerdrException ex)
+        {
+            return new() { Problem = ex.Message, FoundAt = time.GetTimestamp() };
+        }
+    }
 
+    public async Task<HerdrResult> PasteAsync(string text, HerdrTarget? target = null, CancellationToken cancellationToken = default)
+    {
+        if (target is null || time.GetElapsedTime(target.FoundAt) > TargetLifetime)
+            target = await FindTargetAsync(cancellationToken).ConfigureAwait(false);
+
+        if (target is not { Problem: null, Pane: { } pane })
+            return new(false, target.Problem ?? "No pane has the focus in herdr.");
+
+        var machine = target.Machine;
+        try
+        {
             await SendAsync(machine, pane, HerdrPaste.Wrap(text, keepLines: pane.Agent is not null), cancellationToken).ConfigureAwait(false);
             return new(true, $"Sent to {pane.Name}{(machine is null ? "" : $" on {machine.Label}")}");
         }
@@ -205,9 +251,9 @@ public sealed class HerdrClient : IHerdr
     private static bool Flag(JsonObject from, string key) =>
         from[key] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
 
-    private sealed record Machine(string Id, string Label);
+    internal sealed record Machine(string Id, string Label);
 
-    private sealed record Pane(string Id, string? Agent, string? Status, string? Directory)
+    internal sealed record Pane(string Id, string? Agent, string? Status, string? Directory)
     {
         /// <summary>"claude in mumblr": which of the panes it was, in words that are on the screen over there.</summary>
         public string Name

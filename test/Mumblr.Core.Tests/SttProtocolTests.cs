@@ -259,4 +259,52 @@ public class RealtimeSttProtocolTests
         failures.ShouldNotBeEmpty();
         failures[0].Message.ShouldContain("invalid api key");
     }
+
+    private static string Committed(string text) => $$"""{"message_type":"committed_transcript","text":"{{text}}"}""";
+
+    [Theory]
+    // A pause just before the stop: the server commits on its own, and what came after it is the answer to the stop.
+    [InlineData("vor der Pause", "und danach")]
+    [InlineData("vor der Pause", "")]
+    // It had committed before the stop, and nothing was said since.
+    [InlineData("")]
+    public async Task It_listens_until_the_stop_itself_is_answered_and_no_longer(params string[] replies)
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var server = await FakeElevenLabsServer.StartAsync();
+        server.RealtimeReplies = [];
+        server.CommitReplies = [.. replies.Select(Committed)];
+        // Far longer than the test may take: it has to know that it is done, not to give up.
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key") { Patience = (TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1)) };
+        var committed = new List<string>();
+        engine.SegmentCommitted += committed.Add;
+
+        await engine.StartAsync(Options(server.BaseUrl), token);
+        await engine.PushAudioAsync(new byte[3200], token);
+        await engine.StopAsync(token).WaitAsync(TimeSpan.FromSeconds(10), token);
+
+        committed.ShouldBe(replies.Where(reply => reply.Length > 0));
+    }
+
+    [Fact]
+    public async Task A_server_that_hangs_up_at_the_goodbye_has_not_failed()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var server = await FakeElevenLabsServer.StartAsync();
+        server.RealtimeReplies = [];
+        server.CommitReplies = [Committed("Alles da.")];
+        server.HangsUp = true;
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key");
+        var committed = new List<string>();
+        var failures = new List<Exception>();
+        engine.SegmentCommitted += committed.Add;
+        engine.Failed += failures.Add;
+
+        await engine.StartAsync(Options(server.BaseUrl), token);
+        await engine.PushAudioAsync(new byte[3200], token);
+        await engine.StopAsync(token);
+
+        committed.ShouldBe(["Alles da."]);
+        failures.ShouldBeEmpty();
+    }
 }

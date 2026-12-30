@@ -639,7 +639,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         (CopiesNote ? "Copy the whole text, with the dictation note in front." : "Copy the whole text.")
         + Chord(config.Hotkeys.Copy);
 
-    public string HerdrButtonText => IsSending ? "Sending\u2026" : JustSent ? "Sent" : "To herdr";
+    /// <summary>
+    /// Two waits, and Enter over there does something only after the second one. Until the last words are back
+    /// nothing is on its way yet.
+    /// </summary>
+    public string HerdrButtonText => IsSending
+        ? IsRecording ? "Writing\u2026" : "Sending\u2026"
+        : JustSent ? "Sent" : "To herdr";
 
     /// <summary>During a take as well: it is how one ends that was meant for the terminal from the start.</summary>
     public bool CanSendToHerdr => (IsRecording || CharacterCount > 0) && !IsCommandActive && !IsCommanding && !IsSending;
@@ -2148,6 +2154,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         HerdrResult result;
         string sent;
         var (departuresBefore, commandBefore) = (departures, Composer.Text);
+        // Asked while the last words are still on their way: on Windows herdr builds an SSH connection for every
+        // question to another machine, and one after the other is what the wait was made of.
+        var looking = IsRecording ? herdr.FindTargetAsync() : null;
         try
         {
             if (IsRecording)
@@ -2182,7 +2191,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
 
             sent = editor.Text;
-            result = await herdr.PasteAsync(OutgoingText);
+            var outgoing = OutgoingText;
+            // Somebody who has been away may be looking at another pane by now.
+            var target = looking is not null && departures == departuresBefore ? await looking : null;
+            result = await herdr.PasteAsync(outgoing, target);
         }
         finally
         {
@@ -2668,6 +2680,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(RecordButtonText));
         OnPropertyChanged(nameof(RecordButtonTooltip));
+        OnPropertyChanged(nameof(HerdrButtonText));
         OnPropertyChanged(nameof(HerdrButtonTooltip));
         OnPropertyChanged(nameof(PageHint));
     }

@@ -51,6 +51,12 @@ public sealed class FakeElevenLabsServer : IAsyncDisposable
         """{"message_type":"committed_transcript","text":"fertiger Satz"}""",
     ];
 
+    /// <summary>Messages it sends once it is told to commit, each a moment after the one before.</summary>
+    public List<string> CommitReplies { get; set; } = [];
+
+    /// <summary>Drops the line at the goodbye instead of returning it, as the real one does now and then.</summary>
+    public bool HangsUp { get; set; }
+
     public static async Task<FakeElevenLabsServer> StartAsync()
     {
         var builder = WebApplication.CreateSlimBuilder();
@@ -110,12 +116,22 @@ public sealed class FakeElevenLabsServer : IAsyncDisposable
                 var result = await socket.ReceiveAsync(buffer, CancellationToken.None);
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
-                    await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
+                    if (current.HangsUp)
+                        context.Abort();
+                    else
+                        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
                     break;
                 }
 
                 var json = Encoding.UTF8.GetString(buffer, 0, result.Count);
                 current.RealtimeMessages.Add(JsonDocument.Parse(json).RootElement.Clone());
+
+                if (current.RealtimeMessages[^1].GetProperty("commit").GetBoolean())
+                    foreach (var reply in current.CommitReplies)
+                    {
+                        await Send(socket, reply);
+                        await Task.Delay(40);
+                    }
 
                 if (replied)
                     continue;

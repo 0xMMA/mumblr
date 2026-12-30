@@ -3,6 +3,16 @@
 What changed for somebody who uses mumblr, newest first. The section of a version is the text of its
 release.
 
+## 0.4.1
+
+- **To herdr says what it is waiting for.** Pressed during a recording, the button reads **Writing...** until
+  the last words are there, and only then **Sending...**. Enter does something once the text is over there;
+  pressed too early, it does nothing in mumblr either.
+- **The text is in herdr sooner** when you are looking at another machine there. mumblr asks which pane it is
+  while the last words are still being written, and not afterwards.
+- **A complete recording is no longer reported as failed.** Now and then ElevenLabs hangs up the moment it has
+  sent the last words. mumblr took that for an error, and **To herdr** then held the text back.
+
 ## 0.4.0
 
 The window is new. It is narrow now, made to stand beside a terminal, and it opens where you last

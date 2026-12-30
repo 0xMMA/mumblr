@@ -36,20 +36,29 @@ public class HerdrClientTests
         """{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w1:p1","focused":false,"agent":"codex","agent_status":"idle","cwd":"/other"},"""
         + $"{{\"pane_id\":\"{id}\",\"focused\":true,{agent}\"agent_status\":\"{status}\",\"cwd\":\"/home/me\",\"foreground_cwd\":\"/home/me/order-service\"}}]}}}}";
 
+    private readonly Clock clock = new();
+
+    private sealed class Clock : TimeProvider
+    {
+        public TimeSpan Now { get; set; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Now.Ticks;
+    }
+
     private HerdrClient Client() => new(() => "/usr/bin/herdr", (arguments, _) =>
     {
         var call = arguments.ToArray();
         calls.Add(call);
         return Task.FromResult(override_(call) ?? new HerdrOutput(0,
             call.Contains("machine") ? machines : call.Contains("list") ? panes : """{"result":{"type":"ok"}}""", ""));
-    });
+    }, clock);
 
     private IEnumerable<string[]> Sent => calls.Where(call => call.Contains("send-text"));
 
     [Fact]
     public async Task The_text_goes_into_the_pane_that_has_the_focus()
     {
-        var result = await Client().PasteAsync("Bau das um.", TestContext.Current.CancellationToken);
+        var result = await Client().PasteAsync("Bau das um.", cancellationToken: TestContext.Current.CancellationToken);
 
         result.ShouldBe(new HerdrResult(true, "Sent to claude in order-service"));
         Sent.ShouldHaveSingleItem().ShouldBe(["pane", "send-text", "w3:p1", "\e[200~Bau das um.\e[201~"]);
@@ -64,7 +73,7 @@ public class HerdrClientTests
              {"id":"b2","label":"buildbox","target":"me@build","session":"default","enabled":true,"selected":true}]
             """;
 
-        var result = await Client().PasteAsync("Hallo", TestContext.Current.CancellationToken);
+        var result = await Client().PasteAsync("Hallo", cancellationToken: TestContext.Current.CancellationToken);
 
         result.Message.ShouldBe("Sent to claude in order-service on buildbox");
         calls.Skip(1).ShouldAllBe(call => call[0] == "--machine" && call[1] == "b2");
@@ -75,7 +84,7 @@ public class HerdrClientTests
     {
         machines = """[{"id":"a1","label":"nas","enabled":true}]""";
 
-        var result = await Client().PasteAsync("Hallo", TestContext.Current.CancellationToken);
+        var result = await Client().PasteAsync("Hallo", cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.ShouldBeFalse();
         result.Message.ShouldContain("Update it");
@@ -87,7 +96,7 @@ public class HerdrClientTests
     {
         panes = Pane(status: "blocked");
 
-        var result = await Client().PasteAsync("Ja mach das", TestContext.Current.CancellationToken);
+        var result = await Client().PasteAsync("Ja mach das", cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.ShouldBeFalse();
         result.Message.ShouldBe("claude in order-service is waiting for an answer from you. Give it first, then send.");
@@ -95,11 +104,53 @@ public class HerdrClientTests
     }
 
     [Fact]
+    public async Task A_target_found_beforehand_is_not_looked_for_again()
+    {
+        machines = """[{"id":"b2","label":"buildbox","enabled":true,"selected":true}]""";
+        var client = Client();
+        var target = await client.FindTargetAsync(TestContext.Current.CancellationToken);
+        calls.Clear();
+        clock.Now = TimeSpan.FromSeconds(1.9);
+
+        var result = await client.PasteAsync("Hallo", target, TestContext.Current.CancellationToken);
+
+        result.ShouldBe(new HerdrResult(true, "Sent to claude in order-service on buildbox"));
+        calls.ShouldHaveSingleItem().ShouldBe(["--machine", "b2", "pane", "send-text", "w3:p1", "\e[200~Hallo\e[201~"]);
+    }
+
+    [Fact]
+    public async Task One_found_too_long_ago_is_because_the_agent_may_be_asking_something_by_now()
+    {
+        var client = Client();
+        var target = await client.FindTargetAsync(TestContext.Current.CancellationToken);
+        panes = Pane(status: "blocked");
+        clock.Now = TimeSpan.FromSeconds(2.1);
+
+        var result = await client.PasteAsync("Ja mach das", target, TestContext.Current.CancellationToken);
+
+        result.Message.ShouldContain("is waiting for an answer from you");
+        Sent.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task What_was_in_the_way_beforehand_comes_out_of_the_paste()
+    {
+        override_ = _ => throw new OperationCanceledException();
+        var client = Client();
+        var target = await client.FindTargetAsync(TestContext.Current.CancellationToken);
+        calls.Clear();
+
+        (await client.PasteAsync("x", target, TestContext.Current.CancellationToken)).ShouldBe(new HerdrResult(false, "herdr did not answer in time."));
+        // Not asked a second time: that is another twenty seconds.
+        calls.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task An_agent_at_work_can_be_told_the_next_thing()
     {
         panes = Pane(status: "working");
 
-        (await Client().PasteAsync("Und danach", TestContext.Current.CancellationToken)).Success.ShouldBeTrue();
+        (await Client().PasteAsync("Und danach", cancellationToken: TestContext.Current.CancellationToken)).Success.ShouldBeTrue();
     }
 
     [Fact]
@@ -107,7 +158,7 @@ public class HerdrClientTests
     {
         panes = Pane(agent: "");
 
-        var result = await Client().PasteAsync("eins\nzwei", TestContext.Current.CancellationToken);
+        var result = await Client().PasteAsync("eins\nzwei", cancellationToken: TestContext.Current.CancellationToken);
 
         result.Message.ShouldBe("Sent to the terminal in order-service");
         Sent.Single()[^1].ShouldBe("\e[200~eins zwei\e[201~");
@@ -119,7 +170,7 @@ public class HerdrClientTests
         // An emoji lies across the first cut.
         var text = "a" + string.Concat(Enumerable.Repeat("\U0001F600", 9_000)) + "\nEnde";
 
-        (await Client().PasteAsync(text, TestContext.Current.CancellationToken)).Success.ShouldBeTrue();
+        (await Client().PasteAsync(text, cancellationToken: TestContext.Current.CancellationToken)).Success.ShouldBeTrue();
 
         var pieces = Sent.Select(call => call[^1]).ToList();
         pieces.Count.ShouldBeGreaterThan(1);
@@ -133,7 +184,7 @@ public class HerdrClientTests
         var sends = 0;
         override_ = call => call.Contains("send-text") && ++sends == 2 ? new HerdrOutput(1, "", "connection lost") : null;
 
-        var result = await Client().PasteAsync(new string('a', 20_000), TestContext.Current.CancellationToken);
+        var result = await Client().PasteAsync(new string('a', 20_000), cancellationToken: TestContext.Current.CancellationToken);
 
         result.ShouldBe(new HerdrResult(false, "herdr: connection lost. Only a part of the text arrived."));
         Sent.Last()[^1].ShouldBe(HerdrPaste.End);
@@ -150,7 +201,7 @@ public class HerdrClientTests
     {
         override_ = call => call.Contains("machine") ? null : new HerdrOutput(exitCode, stdout, stderr);
 
-        (await Client().PasteAsync("x", TestContext.Current.CancellationToken)).ShouldBe(new HerdrResult(false, expected));
+        (await Client().PasteAsync("x", cancellationToken: TestContext.Current.CancellationToken)).ShouldBe(new HerdrResult(false, expected));
     }
 
     [Fact]
@@ -158,7 +209,7 @@ public class HerdrClientTests
     {
         override_ = _ => throw new OperationCanceledException();
 
-        (await Client().PasteAsync("x", TestContext.Current.CancellationToken)).Message.ShouldBe("herdr did not answer in time.");
+        (await Client().PasteAsync("x", cancellationToken: TestContext.Current.CancellationToken)).Message.ShouldBe("herdr did not answer in time.");
     }
 
     [Fact]
@@ -167,7 +218,7 @@ public class HerdrClientTests
         for (var length = 11_980; length < 12_000; length++)
         {
             calls.Clear();
-            (await Client().PasteAsync(new string('a', length), TestContext.Current.CancellationToken)).Success.ShouldBeTrue();
+            (await Client().PasteAsync(new string('a', length), cancellationToken: TestContext.Current.CancellationToken)).Success.ShouldBeTrue();
             Sent.Last()[^1].ShouldEndWith(HerdrPaste.End);
             string.Concat(Sent.Select(call => call[^1])).ShouldBe($"{HerdrPaste.Start}{new string('a', length)}{HerdrPaste.End}");
         }
@@ -180,7 +231,7 @@ public class HerdrClientTests
     {
         override_ = call => call.Contains("send-text") && call[^1] != HerdrPaste.End ? throw new OperationCanceledException() : null;
 
-        var result = await Client().PasteAsync(new string('a', length), TestContext.Current.CancellationToken);
+        var result = await Client().PasteAsync(new string('a', length), cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.ShouldBeFalse();
         result.Message.ShouldContain("may have arrived anyway");
@@ -259,7 +310,7 @@ public class LiveHerdrTests
             await Until(() => Task.FromResult(File.Exists(file)));
 
             var text = "-x \"Anführung\" 100 %\r\n\e[201~\u0003 $(ls) `ls` \U0001F600 " + string.Concat(Enumerable.Repeat("lang ", 4_000)) + "Ende";
-            var result = await new HerdrClient(HerdrProcess.Find, Call).PasteAsync(text, token);
+            var result = await new HerdrClient(HerdrProcess.Find, Call).PasteAsync(text, cancellationToken: token);
 
             result.Success.ShouldBeTrue(result.Message);
             var expected = HerdrPaste.Wrap(text, keepLines: false);

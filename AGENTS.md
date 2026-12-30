@@ -176,6 +176,9 @@ lines verbatim.
   a write has gone through, not until Claude has ended.
 - **What can be undone is a stack of history entries** (`Stand`). Text and row used to be kept apart and
   matched by their label, and with changes that do not come from Claude the wrong one was undone.
+- **The first segment after a stop need not be the last.** ElevenLabs answers the commit always, with an empty
+  segment if there is nothing left, and a pause just before it brings a segment of its own first. It may also
+  hang up at the goodbye without a word. `LastWords` in the realtime engine knows both.
 - **ElevenLabs refuses a tenth connection at once** ("rate_limited"), and a refused session reads as a
   take without words. Two measurements side by side are enough to get there.
 - **Check CLI flags against `claude --help`,** never against memory.
