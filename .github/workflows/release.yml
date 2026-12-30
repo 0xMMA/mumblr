@@ -62,6 +62,13 @@ jobs:
           "pre=$pre" >> $env:GITHUB_OUTPUT
           Write-Host "Releasing $version on channel $channel (prerelease: $pre)"
 
+      # Before anything that takes time: a version nobody has written about stops here.
+      - name: Write the release notes
+        shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: .github/release-notes.sh "$TAG" > release-notes.md
+
       - name: Test
         run: dotnet test --configuration Release
 
@@ -89,7 +96,7 @@ jobs:
           --packAuthors "0xMMA"
           --icon src/Mumblr.App/Assets/mumblr.ico
           --outputDir releases
-          --releaseNotes RELEASE_NOTES.md
+          --releaseNotes release-notes.md
 
       # vpk creates the release as a draft, uploads into it, and then PATCHes it to published.
       # GitHub refuses that PATCH to a workflow token - "Resource not accessible by integration",
@@ -117,7 +124,7 @@ jobs:
           $arguments = @(
             'release', 'create', $tag,
             '--title', 'mumblr ${{ steps.version.outputs.version }}',
-            '--notes-file', 'RELEASE_NOTES.md',
+            '--notes-file', 'release-notes.md',
             '--target', '${{ github.sha }}'
           )
 

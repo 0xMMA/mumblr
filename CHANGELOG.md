@@ -1,20 +1,9 @@
-## mumblr
+# Changelog
 
-Think out loud, get a prompt: speech to markdown in the folder you start it from, with edits by voice or keyboard through your local Claude Code.
+What changed for somebody who uses mumblr, newest first. The section of a version is the text of its
+release.
 
-**Portable:** download the `Portable.zip` below, unzip anywhere, put the folder on your `PATH`,
-then run `mumblr .` in the repo you are working in.
-
-**Installer:** the `Setup.exe` below installs per user and puts `mumblr` on your `PATH`, so
-`mumblr .` works from any folder. Open a new terminal afterwards - a `PATH` change does not reach
-one that is already running. In-app updates need a release feed the app can read; see the
-repository if the update check reports that it could not reach one.
-
-The file names carry the version and the channel: `mumblr-0.2.2-win-Setup.exe` is a stable build,
-`mumblr-0.2.2-beta.1-win-beta-Setup.exe` a pre-release. From 0.4.0 on you can switch between the two in
-the `...` menu; before that, the download you install is the kind you stay on.
-
-### Changed in 0.4.0
+## 0.4.0
 
 The window is new. It is narrow now, made to stand beside a terminal, and it opens where you last
 closed it.
@@ -24,20 +13,22 @@ closed it.
   with `/grammar` and `/prompt` on top - those are the two buttons that were there before.
 - **A newer transcription model.** Realtime uses Scribe v3 Live now and Batch Scribe v3, at the same
   price. In a small comparison - synthetic voices, German developer talk with English terms - Realtime
-  got about 30% fewer words wrong than before and Batch about 15%. A model you typed into the settings file yourself stays; `realtimeModel` and
-  `batchModel` under `stt` pick another one. Realtime also takes 100 keyterms instead of 50.
+  got about 30% fewer words wrong than before and Batch about 15%. A model you typed into the settings
+  file yourself stays; `realtimeModel` and `batchModel` under `stt` pick another one. Realtime also takes
+  100 keyterms instead of 50.
 - **herdr is a keyterm on a fresh install.** An existing settings file keeps its own list; add it under
   `keyterms` if you say the word.
 - **To herdr.** With [herdr](https://herdr.dev) installed, a button next to **Copy** puts the text into
   the pane you are looking at, on whichever machine it is. During a recording it stops and sends in one
   press. It arrives as a paste, and herdr's window comes to the front, so all that is left is Enter.
+  The page is cleared for the next one, with an undo.
 - **A pin** at the bottom keeps the window in front of the others.
 - **Clear** at the bottom empties the page. It wants to be held for a moment, and it can be undone.
 - **The file name opens the file.** What you change in the other program is on the page when you come
   back. Until now the next save would have written over it.
 - **Copy says that the text was spoken.** One short line in front tells the reader that it went through
-  speech-to-text. On from the start; the **Dictation note** checkbox
-  under **Copy** switches it off, and `copy.note` in the settings file rewords it. The file itself never gets it.
+  speech-to-text. On from the start; the **Dictation note** checkbox under **Copy** switches it off, and
+  `copy.note` in the settings file rewords it. The file itself never gets it.
 - **An edit shows up, offers an undo and leaves.** What Claude changed appears over the text for ten
   seconds, counted from when you are back at the window. The whole list is under **Edits**, where
   **Restore** returns your original dictation (it was called Raw).
@@ -91,7 +82,7 @@ Also new since 0.3.2:
   send the first 100; your dictation still gets the full list. Nothing changes if you have 100 or
   fewer.
 
-### Changed in 0.3.2
+## 0.3.2
 
 - **Commands know the text came through speech-to-text.** Claude was told that the spoken command
   might be garbled, but not that the dictation itself was a transcript - so "change nothing about
@@ -101,7 +92,7 @@ Also new since 0.3.2:
   a name are left alone when they could be two people. Your header prompt follows unless you have
   edited it.
 
-### Changed in 0.3.1
+## 0.3.1
 
 - **The summary of a command speaks your language.** The one line in the command log that says
   what an edit changed was always English, even over German dictation - a sentence about your text
@@ -116,7 +107,7 @@ Also new since 0.3.2:
   defaults until the file is fixed, and those defaults now keep the chords off - a stray comma in a
   file that said off used to register the keyboard hook anyway.
 
-### Changed in 0.3.0
+## 0.3.0
 
 - **The version button says what it is doing.** Checking for an update downloads it as part of
   answering, and for a build this size that is the long part - minutes on a slow line. The button
@@ -141,7 +132,7 @@ Also new since 0.3.2:
   `claude -p` with permission to read and edit your dictation, so a prompt folder inside a
   repository would let a repo you cloned run its own instructions over what you say.
 
-### Fixed in 0.2.2
+## 0.2.2
 
 - **Stop is no longer swallowed by the command you press right after it.** Stopping a realtime
   recording waits for the last segment, or up to five seconds. A command started inside that
@@ -159,7 +150,7 @@ Also new since 0.3.2:
   previews, install a stable one to go back. There is no switch in the window, and your config is
   untouched either way.
 
-### Fixed in 0.2.1
+## 0.2.1
 
 - **The toolbar no longer cuts off its last control.** It was a fixed grid of columns, so anything
   that did not fit was simply clipped - on a narrow window, or a wider system font, the reload
@@ -178,7 +169,7 @@ Also new since 0.3.2:
 - **The hold-to-talk button reads "Hold to edit".** It says what happens to the text rather than
   naming the channel it runs on.
 
-### Changed in 0.2.0
+## 0.2.0
 
 - **The Prompt button.** The tagline promised a prompt and the tool delivered a transcript. The
   second shipped button shapes the dictation into a prompt for a coding agent - the ask first,
@@ -209,7 +200,7 @@ Also new since 0.3.2:
   start, and the config is written atomically, so two mumblr windows sharing it cannot read a
   half-written file.
 
-### Fixed in 0.1.6
+## 0.1.6
 
 - **`claude -p` runs with the customization layer off** (`--safe-mode`). Until now your own hooks
   fired over the dictation file: a PostToolUse hook that formats or lints edited files would
@@ -222,7 +213,7 @@ Also new since 0.3.2:
   speech-to-text and may be garbled, there is nobody to ask, and the summary should say what
   changed rather than repeat the request.
 
-### Fixed in 0.1.5
+## 0.1.5
 
 - **The installer puts `mumblr` on your `PATH`.** It did not, and neither did unzipping the
   portable build, so the one command the whole app exists for - `mumblr .` in a repo folder -
@@ -232,7 +223,7 @@ Also new since 0.3.2:
   tooltip with their full text. The window can no longer be resized until the toolbar's right-hand
   controls leave the screen.
 
-### Fixed in 0.1.4
+## 0.1.4
 
 - **A key press on the command key while another command was running derailed it.** The release
   ended whatever command happened to be active - not the one it started - marking it failed,
@@ -253,7 +244,7 @@ Also new since 0.3.2:
 - Closing the window during a recording no longer leaves a websocket open, and running the tests
   no longer creates a folder in your home directory.
 
-### Fixed in 0.1.3
+## 0.1.3
 
 - **Dictations are no longer written into the app's own install folder.** Started from the start
   menu shortcut, mumblr wrote into the Velopack `current` directory, which the next update
@@ -272,12 +263,12 @@ Also new since 0.3.2:
 - A typo in `keytermsEncoding` falls back to the encoding that works instead of the one that made
   every request fail.
 
-### Fixed in 0.1.2
+## 0.1.2
 
 - Release assets carry their version in the filename.
 - The update check no longer claims to be the latest build when it never managed to ask.
 
-### Fixed in 0.1.1
+## 0.1.1
 
 - **Dictation works again.** 0.1.0 packed the keyterm list into a single value, which ElevenLabs
   read as one oversized keyterm and refused - every fresh install failed on its very first
@@ -292,7 +283,9 @@ Also new since 0.3.2:
 - A blank model or effort in the config can no longer downgrade a command; it falls back to Opus
   at high effort.
 
-### What is in this build
+## 0.1.0
+
+The first one.
 
 - `mumblr .` creates `dictated-<timestamp>.md` in the folder you pass, with the WAV next to it
 - Channel 1: dictation through ElevenLabs Scribe v2, realtime (default) or batch, `no_verbatim` on,
@@ -301,13 +294,3 @@ Also new since 0.3.2:
   and a local `claude -p` applies it to the file - with a command log, a snapshot and a revert hotkey
 - Explicit microphone choice with a level meter; mumblr never follows the Windows default device
 - Global hotkeys that work while your IDE has focus
-
-### Before the first run
-
-Set your ElevenLabs key as an environment variable - mumblr never reads it from a config file:
-
-```
-setx ELEVENLABS_API_KEY "your-key"
-```
-
-`claude` must be on your `PATH` for channel 2.

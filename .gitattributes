@@ -2,3 +2,5 @@
 * text=auto
 *.png binary
 *.ico binary
+# Git for Windows would hand bash carriage returns.
+*.sh text eol=lf

@@ -29,6 +29,10 @@ jobs:
       - name: Test
         run: dotnet test --configuration Release --no-build --verbosity normal
 
+      - name: Release notes (smoke check with the newest tag)
+        shell: bash
+        run: .github/release-notes.sh "$(git describe --tags --abbrev=0)"
+
       - name: Publish (smoke check the release layout)
         run: dotnet publish src/Mumblr.App/Mumblr.App.csproj -c Release -r win-x64 --self-contained true -o publish
 

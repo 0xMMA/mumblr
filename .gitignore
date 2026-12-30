@@ -11,3 +11,4 @@ dictated-*.wav
 # nocturne runtime state; the config itself is committed
 .nocturne/*
 !.nocturne/config
+release-notes.md
