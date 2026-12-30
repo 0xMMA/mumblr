@@ -90,7 +90,7 @@ public sealed class MainViewModelTests : IDisposable
             herdr: herdr)
         {
             // The real one would pull a herdr of whoever runs the tests to the front.
-            ShowHerdr = () => ++herdrShown > 0,
+            ShowHerdr = _ => ++herdrShown > 0,
         };
         viewModel.Initialize();
         return viewModel;
@@ -2829,7 +2829,7 @@ public sealed class MainViewModelTests : IDisposable
         var viewModel = CreateViewModel();
         editor.Text = "Der Text.";
         var pastedBefore = -1;
-        viewModel.ShowHerdr = () =>
+        viewModel.ShowHerdr = _ =>
         {
             pastedBefore = herdr.Pasted.Count;
             return true;
@@ -2846,7 +2846,7 @@ public sealed class MainViewModelTests : IDisposable
     {
         var viewModel = CreateViewModel();
         editor.Text = "Der Text.";
-        viewModel.ShowHerdr = () => false;
+        viewModel.ShowHerdr = _ => false;
 
         await viewModel.SendToHerdrCommand.ExecuteAsync(null);
 
@@ -2861,6 +2861,7 @@ public sealed class MainViewModelTests : IDisposable
     [InlineData("half a command")]
     [InlineData("a command")]
     [InlineData("a recording")]
+    [InlineData("a recording that is still connecting")]
     [InlineData("more text")]
     public async Task Nobody_is_taken_to_herdr_who_is_not_waiting_for_it(string meanwhile)
     {
@@ -2889,6 +2890,10 @@ public sealed class MainViewModelTests : IDisposable
             case "a recording":
                 await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
                 break;
+            case "a recording that is still connecting":
+                engines.NextStart = new();
+                _ = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+                break;
             case "more text":
                 editor.Type(" Und noch was.");
                 break;
@@ -2899,6 +2904,25 @@ public sealed class MainViewModelTests : IDisposable
 
         herdrShown.ShouldBe(0);
         viewModel.CancelEditCommand.Execute(null);
+        engines.NextStart?.TrySetResult();
+    }
+
+    /// <summary>It is mumblr that takes the user away from the card, so they have not seen it yet.</summary>
+    [AvaloniaFact]
+    public async Task The_undo_of_a_sent_page_waits_until_the_user_is_back()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Der Text.";
+
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+
+        herdrShown.ShouldBe(1);
+        viewModel.IsEditCardOpen.ShouldBeTrue();
+        viewModel.IsEditCardExpiring.ShouldBeFalse();
+        viewModel.WindowActivated(false);
+        viewModel.IsEditCardExpiring.ShouldBeFalse();
+        viewModel.WindowActivated(true);
+        viewModel.IsEditCardExpiring.ShouldBeTrue();
     }
 
     [AvaloniaFact]
@@ -3017,6 +3041,14 @@ public sealed class MainViewModelTests : IDisposable
         viewModel.IsWarning.ShouldBeTrue();
         viewModel.StatusMessage.ShouldContain("connection lost");
         viewModel.StatusMessage.ShouldEndWith("Not sent to herdr.");
+
+        // Pressed again, it is on its way after all. That something is missing in it is still so.
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+
+        herdr.Pasted.ShouldHaveSingleItem().ShouldEndWith("Der Anfang");
+        viewModel.IsWarning.ShouldBeTrue();
+        viewModel.StatusMessage.ShouldContain("connection lost");
+        viewModel.StatusMessage.ShouldNotContain("Not sent");
     }
 
     [AvaloniaFact]

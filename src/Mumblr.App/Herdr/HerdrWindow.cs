@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace Mumblr.App.Herdr;
 
@@ -13,8 +14,11 @@ namespace Mumblr.App.Herdr;
 /// </summary>
 internal static partial class HerdrWindow
 {
-    /// <summary>Puts it in front, so that the next key goes to herdr. False when there is none to be found.</summary>
-    public static bool Activate()
+    /// <summary>
+    /// Puts it in front, so that the next key goes to herdr. False when there is none to be found, or not before
+    /// it was cancelled.
+    /// </summary>
+    public static bool Activate(CancellationToken cancellationToken)
     {
         if (!OperatingSystem.IsWindows())
             return false;
@@ -26,7 +30,7 @@ internal static partial class HerdrWindow
             foreach (var process in processes)
                 process.Dispose();
 
-            if (window == IntPtr.Zero)
+            if (window == IntPtr.Zero || cancellationToken.IsCancellationRequested)
                 return false;
 
             // Without waiting for it: a terminal that hangs would hang this too.

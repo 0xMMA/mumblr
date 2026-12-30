@@ -34,7 +34,8 @@ closed it.
   **Restore** returns your original dictation (it was called Raw).
 - **A running edit can be cancelled.** **Cancel** or Escape stops Claude, leaves the text as it was
   and puts your words back into the field.
-- **Undo leaves later words alone.** What you dictated after an edit used to disappear with it.
+- **Undo leaves later words alone.** What you dictated after an edit used to disappear with it. Where the
+  edit can no longer be told from what came later, your words go to the end and mumblr says so.
   A command that failed or changed nothing no longer costs an undo step either.
 - **Words appear where they belong.** What is still being recognised is shown tinted inside the text
   instead of in a line of its own, and long takes stay in view while they are written.
@@ -46,6 +47,8 @@ closed it.
   installed when you press the button; one that was downloaded used to install itself at the next start.
   It comes back in the folder you were in, and it no longer closes other mumblr windows under you: it
   asks you to close them first. Going back to 0.3.2 drops the settings 0.3.2 does not know.
+  **This one update is still done by the version you have,** so close your other mumblr windows before it,
+  and start mumblr again in your folder if the new window opens in `Documents\mumblr`.
 - **Gone:** the Prompts, Config, reload and refresh buttons, the state badge and the status bar. The
   microphone list is up to date whenever you open it, settings and the switch for the hotkeys are in
   the `...` menu, and a saved settings file is picked up by itself, as before.

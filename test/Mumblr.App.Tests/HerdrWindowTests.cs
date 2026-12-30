@@ -69,7 +69,7 @@ public class HerdrWindowTests
     public void Elsewhere_there_is_nothing_to_find()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "for the other systems");
-        HerdrWindow.Activate().ShouldBeFalse();
+        HerdrWindow.Activate(TestContext.Current.CancellationToken).ShouldBeFalse();
     }
 
     [DllImport("kernel32.dll")]

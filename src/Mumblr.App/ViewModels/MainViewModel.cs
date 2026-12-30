@@ -648,7 +648,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         (IsRecording ? "Stop, and put the whole text" : "Put the whole text")
         + " into the pane you are looking at in herdr"
         + (CopiesNote ? ", with the dictation note in front" : string.Empty)
-        + ", and go there. It stays in the input until you press Enter.";
+        + ", clear the page and go there. The text stays in the input until you press Enter.";
 
     public string PinTooltip => IsPinned ? "In front of other windows. Click to let them cover it." : "Keep this window in front of all others";
 
@@ -2160,7 +2160,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 // Something is missing, which is being said. That the rest has not gone out belongs to it.
                 if (recordingFailure is not null)
                 {
-                    Warn($"{StatusMessage.TrimEnd('.')}. Not sent to herdr.");
+                    var failure = StatusMessage;
+                    Warn($"{failure.TrimEnd('.')}. Not sent to herdr.");
+                    failureUnderNotSent = (StatusMessage, failure);
                     return;
                 }
 
@@ -2204,34 +2206,52 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         sentExpiry.Restart();
         if (warningIsAboutHerdr)
             IsWarning = false;
+        // It has been sent now. That the take broke off is as true as before.
+        else if (IsWarning && StatusMessage == failureUnderNotSent.Shown)
+            Warn(failureUnderNotSent.Failure);
         if (!IsWarning)
             Inform(result.Message);
 
         // The one thing left to do is over there: Enter. Only for somebody who has been waiting for it. Whoever
         // has gone somewhere else is not called back, and whoever has begun something here - a take, a command,
         // half a sentence in the field - would finish it in the input over there.
-        if (!untouched || departures != departuresBefore || Composer.Text != commandBefore || isClosing)
+        // A take that is still connecting has not changed anything else yet.
+        if (!untouched || IsBusy || departures != departuresBefore || Composer.Text != commandBefore || isClosing)
             return;
 
-        if (!await ShowHerdrAsync() && !IsWarning)
+        if (await ShowHerdrAsync())
+        {
+            // Taken away from the card before it could be read. Its time starts when the user is back.
+            editCardExpiry.Stop();
+            IsEditCardExpiring = false;
+        }
+        else if (!IsWarning)
+        {
             Inform($"{result.Message}. Its window did not come to the front.");
+        }
     }
+
+    /// <summary>The warning about a take that broke off on its way to herdr, and what it said without herdr.</summary>
+    private (string? Shown, string Failure) failureUnderNotSent;
 
     private async Task<bool> ShowHerdrAsync()
     {
+        // It talks to other programs' windows, and one of them can hang. Whoever has been told that the window
+        // did not come has gone on, and is not to be taken there after all.
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var token = limit.Token;
         try
         {
-            // It talks to other programs' windows, and one of them can hang.
-            return await Task.Run(ShowHerdr).WaitAsync(TimeSpan.FromSeconds(3));
+            return await Task.Run(() => ShowHerdr(token), token).WaitAsync(token);
         }
-        catch (TimeoutException)
+        catch (OperationCanceledException)
         {
             return false;
         }
     }
 
     /// <summary>A seam: the tests have no other window to go to.</summary>
-    internal Func<bool> ShowHerdr { get; set; } = HerdrWindow.Activate;
+    internal Func<CancellationToken, bool> ShowHerdr { get; set; } = HerdrWindow.Activate;
 
     /// <summary>Remembered for the next start, and only for that: another open window keeps its place.</summary>
     [RelayCommand]

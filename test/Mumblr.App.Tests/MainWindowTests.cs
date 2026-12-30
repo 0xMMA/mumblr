@@ -292,8 +292,14 @@ public sealed class MainWindowTests : IDisposable
 
         var other = new Window();
         other.Show();
+
+        // The button is down before the catching up gets its turn. The other way round than on Windows, where the
+        // window comes first, because the headless MouseDown runs everything that is waiting.
+        window.MouseDown(new Point(5, 5), MouseButton.Left);
         window.Activate();
+        await PumpAsync();
         window.Text.ShouldBe("Eins.");
+        window.MouseUp(new Point(5, 5), MouseButton.Left);
         await PumpAsync();
         window.Text.ShouldBe("Eins. Zwei.");
         other.Close();

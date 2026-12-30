@@ -102,10 +102,20 @@ public partial class MainWindow : Window, IEditorHost, IAttentionService
             Activated += (_, _) =>
             {
                 ViewModel?.WindowActivated(true);
-                // Behind the click that may have done it.
-                Dispatcher.UIThread.Post(() => ViewModel?.CatchUpWithFile(), DispatcherPriority.Background);
+                CatchUpBehindClick();
             };
-            Deactivated += (_, _) => ViewModel?.WindowActivated(false);
+            Deactivated += (_, _) =>
+            {
+                pointerIsDown = false;
+                ViewModel?.WindowActivated(false);
+            };
+            AddHandler(PointerPressedEvent, (_, _) => pointerIsDown = true, RoutingStrategies.Tunnel, handledEventsToo: true);
+            AddHandler(PointerReleasedEvent, (_, _) =>
+            {
+                pointerIsDown = false;
+                if (catchUpIsDue)
+                    CatchUpBehindClick();
+            }, RoutingStrategies.Tunnel, handledEventsToo: true);
             card.PropertyChanged += (_, e) =>
             {
                 if (editor is not null && (e.Property == IsVisibleProperty || e.Property == BoundsProperty))
@@ -115,6 +125,26 @@ public partial class MainWindow : Window, IEditorHost, IAttentionService
     }
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
+
+    private bool pointerIsDown;
+    private bool catchUpIsDue;
+
+    /// <summary>
+    /// The click that brought the window back may be one on Undo, and the row it is meant for has to stay under
+    /// the pointer until the button is up again. Windows reports the window first and the button after it.
+    /// </summary>
+    private void CatchUpBehindClick()
+    {
+        catchUpIsDue = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (pointerIsDown || !catchUpIsDue)
+                return;
+
+            catchUpIsDue = false;
+            ViewModel?.CatchUpWithFile();
+        }, DispatcherPriority.Background);
+    }
 
     private static IBrush? Brush(string key) =>
         Application.Current?.TryGetResource(key, null, out var value) == true ? value as IBrush : null;

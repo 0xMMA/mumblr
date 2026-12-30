@@ -54,9 +54,9 @@ mumblr never presses Enter: you read it over there and send it yourself, with th
 have gone to another window in the meantime, or begun something new here, you stay where you are. In a
 terminal with several tabs the window comes to the front with the tab that was open last. What has
 arrived is cleared from the page, so that the next dictation is a message of its own; **Undo** brings
-it back. An agent that is waiting for an answer gets nothing, because the text would be taken for the
-answer. A pane without an agent in it gets the text as one line, so that no shell runs it line by
-line.
+it back. If you have added something while it was being sent, the page stays as it is. An agent that
+is waiting for an answer gets nothing, because the text would be taken for the answer. A pane without
+an agent in it gets the text as one line, so that no shell runs it line by line.
 
 ## Dictating
 
@@ -91,7 +91,8 @@ change and the way back to your original dictation, exactly as it was transcribe
 is cancelled, your words are back in the field to run again.
 
 An undo takes back the edit, not what you dictated after it. If you spoke into the middle of what
-Claude had written, there is no such place any more, and those words go to the end. The original is
+Claude had written, there is no such place any more, and those words go to the end. What you typed in
+there goes with the edit, and Ctrl+Z brings it back. mumblr says so in both cases. The original is
 kept in the `.raw.md` file, which is read-only on disk between appends, so an edit cannot reach it
 even though Claude has edit rights in the folder.
 
