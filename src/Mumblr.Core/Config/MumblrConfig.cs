@@ -23,6 +23,8 @@ public sealed class MumblrConfig
 
     public CopyConfig Copy { get; set; } = new();
 
+    public UpdateConfig Updates { get; set; } = new();
+
     /// <summary>Keyterms in priority order; the head of the list survives truncation for realtime.</summary>
     public List<string> Keyterms { get; set; } = new()
     {
@@ -71,6 +73,15 @@ public sealed class CopyConfig
     public string? Note { get; set; }
 
     public string ResolveNote() => string.IsNullOrWhiteSpace(Note) ? DefaultNote : Note.Trim();
+}
+
+public sealed class UpdateConfig
+{
+    /// <summary>
+    /// Whether updates may be pre-releases. Unset follows what is running: whoever installed a
+    /// pre-release wants the next one, and nobody else is to get one without having asked.
+    /// </summary>
+    public bool? PreReleases { get; set; }
 }
 
 public sealed class SttConfig

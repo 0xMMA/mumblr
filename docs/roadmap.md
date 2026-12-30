@@ -47,8 +47,9 @@ Two things went wrong on the way and are worth keeping:
 - **Prompt files come from the user directory only.** A prompt goes to `claude -p` with Read/Edit on
   the dictation file. A repository-local `.mumblr/prompts/` would let a cloned repo run its own
   prompt against your files, so there is no repository source at all - not even an opt-in one.
-- **Channels stay minimal.** No in-app channel switch, no downgrade path. You get on preview by
-  installing the preview build and back by installing stable.
+- ~~**Channels stay minimal.** No in-app channel switch, no downgrade path. You get on preview by
+  installing the preview build and back by installing stable.~~ Superseded in 0.4.0: the `...` menu
+  switches, and stable offers the way back.
 - **The issue round is #5 and #7.** #3 (abort a command), #4 (summary language) and #2 (micro-lock)
   wait.
 

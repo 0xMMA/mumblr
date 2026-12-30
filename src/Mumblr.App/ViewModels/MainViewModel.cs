@@ -393,8 +393,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         UpdateActivity.Checking => "Checking for updates\u2026",
         UpdateActivity.Downloading => $"Downloading {UpdateProgress}%",
         UpdateActivity.Installing => "Restarting\u2026",
-        _ => HasUpdate ? $"Update to {UpdateVersion} and restart" : $"Check for updates (v{Version})",
+        _ => !HasUpdate ? $"Check for updates (v{Version})"
+            : updates.IsWayBack ? $"Go back to {UpdateVersion} and restart"
+            : $"Update to {UpdateVersion} and restart",
     };
+
+    /// <summary>For the menu, worded like the switch for the hotkeys: what a click does.</summary>
+    public string UpdateKindMenuText => GetsPreReleases ? "Switch to stable releases" : "Switch to pre-releases";
+
+    public string UpdateKindTooltip => GetsPreReleases
+        ? "Updates include pre-releases. Stable releases only offers the way back to the latest one."
+        : "Updates are stable releases. Pre-releases are newer and less tested, and you can go back.";
+
+    private bool GetsPreReleases => config.Updates.PreReleases ?? updates.RunsPreRelease;
 
     /// <summary>
     /// Worth a place in the window: an update to install, or one on its way. A check that has found
@@ -407,9 +418,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         UpdateActivity.Checking => "Asking the release feed what is there",
         UpdateActivity.Downloading => "Downloading the update - it installs when you press the button afterwards",
         UpdateActivity.Installing => "Applying the update and restarting mumblr",
-        _ => HasUpdate
-            ? $"Install {UpdateVersion} and restart mumblr"
-            : "Check for updates",
+        _ => !HasUpdate ? "Check for updates"
+            : updates.IsWayBack ? $"Install {UpdateVersion}, the latest stable release, over the pre-release you are running"
+            : $"Install {UpdateVersion} and restart mumblr",
     };
 
     public bool HasPreview => PreviewText.Length > 0;
@@ -684,14 +695,37 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private bool IsBusy => machine.State != SessionState.Idle || recordingStart is not null || activeCommand is not null;
 
-    private async Task<UpdateService.UpdateCheck> CheckForUpdatesAsync()
-    {
-        UpdateActivity = UpdateActivity.Checking;
-        UpdateProgress = 0;
+    /// <summary>One at a time, so that what the service holds is always what the last one found.</summary>
+    private readonly SemaphoreSlim updateCheck = new(1, 1);
 
+    private CancellationTokenSource? updateCheckCancellation;
+
+    /// <summary>
+    /// Null when a later check took over, which happens when the kind of release is switched while
+    /// this one is still looking. That one has the answer.
+    /// </summary>
+    private async Task<UpdateService.UpdateCheck?> CheckForUpdatesAsync()
+    {
+        updateCheckCancellation?.Cancel();
+        var cancellation = updateCheckCancellation = new CancellationTokenSource();
+
+        await updateCheck.WaitAsync();
         try
         {
-            var outcome = await updates.CheckAsync(ReportDownloadProgress);
+            if (cancellation.IsCancellationRequested)
+                return null;
+
+            // What was found before may be of the other kind.
+            UpdateVersion = string.Empty;
+            UpdateActivity = UpdateActivity.Checking;
+            UpdateProgress = 0;
+
+            var outcome = await updates.CheckAsync(
+                GetsPreReleases, percent => ReportDownloadProgress(percent, cancellation.Token), cancellation.Token);
+
+            if (cancellation.IsCancellationRequested)
+                return null;
+
             if (outcome == UpdateService.UpdateCheck.Available && updates.AvailableVersion is { } version)
                 UpdateVersion = version;
 
@@ -699,7 +733,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            UpdateActivity = UpdateActivity.None;
+            if (!cancellation.IsCancellationRequested)
+                UpdateActivity = UpdateActivity.None;
+
+            updateCheck.Release();
         }
     }
 
@@ -707,9 +744,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// Raised from whichever thread is doing the downloading. Ignored once the run is over, so a
     /// callback still in flight cannot leave the button reading "downloading 100%" forever.
     /// </summary>
-    private void ReportDownloadProgress(int percent) => Dispatcher.UIThread.Post(() =>
+    private void ReportDownloadProgress(int percent, CancellationToken cancelled) => Dispatcher.UIThread.Post(() =>
     {
-        if (UpdateActivity is not (UpdateActivity.Checking or UpdateActivity.Downloading))
+        if (cancelled.IsCancellationRequested || UpdateActivity is not (UpdateActivity.Checking or UpdateActivity.Downloading))
             return;
 
         UpdateActivity = UpdateActivity.Downloading;
@@ -759,23 +796,64 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        await CheckAndReportAsync();
+    }
+
+    /// <summary>
+    /// Stable releases or pre-releases too. It looks at once, because the answer is the reason for the
+    /// click. Allowed while a check runs: the one at every start may be minutes into a download, and it
+    /// is of the kind that is not wanted any more.
+    /// </summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task SwitchUpdateKindAsync()
+    {
+        if (UpdateActivity == UpdateActivity.Installing)
+            return;
+
+        var preReleases = !GetsPreReleases;
+        config.Updates.PreReleases = preReleases;
+        RefreshUpdateKind();
+        SaveSetting(c => c.Updates.PreReleases = preReleases);
+
+        // A warning stands, most likely that this was not saved. An update still gets its button.
+        if (IsWarning)
+            await CheckForUpdatesAsync();
+        else
+            await CheckAndReportAsync();
+    }
+
+    private void RefreshUpdateKind()
+    {
+        OnPropertyChanged(nameof(UpdateKindMenuText));
+        OnPropertyChanged(nameof(UpdateKindTooltip));
+    }
+
+    private async Task CheckAndReportAsync()
+    {
         Inform("Checking for updates...");
 
         switch (await CheckForUpdatesAsync())
         {
+            case null:
+                break;
+            case UpdateService.UpdateCheck.Available when updates.IsWayBack:
+                Inform($"{UpdateVersion} is the latest stable release. Go back to it, or stay until a newer one is out.");
+                break;
             case UpdateService.UpdateCheck.Available:
                 Inform($"Update {UpdateVersion} downloaded - press \u201CUpdate\u201D to install it and restart.");
                 break;
             case UpdateService.UpdateCheck.UpToDate:
-                Inform($"v{Version} is the latest build.");
+                Inform(GetsPreReleases
+                    ? $"v{Version} is the latest build, pre-releases included."
+                    : $"v{Version} is the latest build.");
                 break;
             case UpdateService.UpdateCheck.NotInstalled:
                 Inform("This build updates by replacing the folder, not from inside the app.");
                 break;
             case UpdateService.UpdateCheck.NoReleases:
-                // A preview build whose channel holds nothing. Silence here would read as
-                // "you have the newest", which is the one thing it certainly does not mean.
-                Warn("No release on this build's channel. Check the releases page.");
+                // Silence here would read as "you have the newest", which is the one thing it
+                // certainly does not mean.
+                Warn("No release to update to was found. Check the releases page.");
                 break;
             default:
                 // Saying "up to date" here would be a claim the app never actually checked.
@@ -2012,6 +2090,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         configBroken = false;
 
+        var preReleasesBefore = GetsPreReleases;
         config = loaded.Config;
         postProcessor = new TextPostProcessor(config.Dictionary);
 
@@ -2032,6 +2111,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CopyNoteTooltip));
         OnPropertyChanged(nameof(CopyButtonTooltip));
         suppressConfigSave = false;
+
+        if (preReleasesBefore != GetsPreReleases)
+        {
+            RefreshUpdateKind();
+            _ = CheckForUpdatesAsync();
+        }
 
         // The switch is a privacy control, and this path installs or removes a system-wide keyboard
         // hook without anyone touching this window - the setter's own message is suppressed here,

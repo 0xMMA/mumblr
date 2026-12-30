@@ -167,9 +167,10 @@ $dir = "C:\where\you\unzipped"
 
 Everything else lives in `%APPDATA%\mumblr\config.json` (**Settings file** in the `...` menu opens
 it; save it and mumblr follows). A file that cannot be read is never written over: mumblr says so,
-carries on without it, and picks it up once you have fixed it. One file, shared by every window: `mumblr .` is meant to be run per repo folder, and a setting changed
-in one window reaches the others by itself. A change that arrives during a recording or a running
-command waits for it to end rather than swapping the microphone underneath it.
+carries on without it, and picks it up once you have fixed it. One file, shared by every window:
+`mumblr .` is meant to be run per repo folder, and a setting changed in one window reaches the others
+by itself. A change that arrives during a recording or a running command waits for it to end rather
+than swapping the microphone underneath it.
 
 | Setting | Meaning |
 |---|---|
@@ -180,6 +181,7 @@ command waits for it to end rather than swapping the microphone underneath it.
 | `copy` | `speechToTextNote` (the **Dictation note** checkbox), `note` (your own wording for the line) |
 | `hotkeys` | `enabled` (switched in the `...` menu, off on a fresh install), `toggleRecording`, `copy`, `revertCommand` (undo), `commandHoldKey` |
 | `claude` | `model`, `effort`, `headerPrompt`, allowed/disallowed tools, timeout |
+| `updates` | `preReleases` (switched in the `...` menu; unset follows the build you installed) |
 | `stt` | Model ids, `noVerbatim`, `languageCode` (what the language picker chose, unset for any language), `languages` (what it offers; with a language picked, Realtime also allows the others in it), base URL, VAD silence threshold, `keytermsEncoding` |
 
 Two settings are deliberately not in the file. `ELEVENLABS_API_KEY` (or `XI_API_KEY`) carries the
@@ -195,17 +197,17 @@ bottom of the window says **Hotkeys on**, and a click there turns them off again
 chords and removing the keyboard hook. The state is saved either way. An upgrade keeps whatever you
 had.
 
-### Preview builds
+### Updates and pre-releases
 
-Releases come in two flavours, and the download you install decides which one you get. A normal
-release (`v0.2.1`) is stable; one tagged `v0.2.1-beta.1` is a preview, marked as a pre-release on
-the releases page, with `-win-beta-` in its filename. The two update independently: an installed
-build only ever offers updates from its own release channel, so a preview never arrives on a
-stable install and a stable release never quietly replaces a preview.
+mumblr looks for an update when it starts and when you ask it to in the `...` menu. It downloads what
+it finds and installs it when you press the button, not before.
 
-There is no switch in the window. Install a preview build to get on previews, install a stable one
-to get back - both are per-user installs over the same app, and your `config.json` is untouched
-either way.
+A normal release (`v0.2.1`) is stable; one tagged `v0.2.1-beta.1` is a pre-release, with `-win-beta-`
+in its filename. **Switch to pre-releases** in the `...` menu offers you the newest of both, so you also
+get the stable release that ends a round of betas. **Switch to stable releases** offers the way back:
+the latest stable release, even though it is older than the pre-release you are running. You can also
+stay, and get the next stable one when it is out. Until you use the switch, the build you installed
+decides. Your settings are kept either way.
 
 ## What it deliberately is not
 

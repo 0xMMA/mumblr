@@ -11,8 +11,8 @@ one that is already running. In-app updates need a release feed the app can read
 repository if the update check reports that it could not reach one.
 
 The file names carry the version and the channel: `mumblr-0.2.2-win-Setup.exe` is a stable build,
-`mumblr-0.2.2-beta.1-win-beta-Setup.exe` a preview. A preview only ever updates to previews and a
-stable build only to stable ones, so the download you install is the one you stay on.
+`mumblr-0.2.2-beta.1-win-beta-Setup.exe` a pre-release. From 0.4.0 on you can switch between the two in
+the `...` menu; before that, the download you install is the kind you stay on.
 
 ### Changed in 0.4.0
 
@@ -37,6 +37,9 @@ closed it.
 - **A failed command comes back into the field,** typed or spoken, to run again or to change.
 - **Long skills work on Windows.** The instruction goes to `claude` over stdin; as an argument it
   would have hit the length Windows allows a command line.
+- **Stable or pre-releases, your pick.** The `...` menu switches between them and looks at once. On a
+  pre-release, switching to stable offers the way back to the latest stable release. An update is
+  installed when you press the button; one that was downloaded used to install itself at the next start.
 - **Gone:** the Prompts, Config, reload and refresh buttons, the state badge and the status bar. The
   microphone list is up to date whenever you open it, settings and the switch for the hotkeys are in
   the `...` menu, and a saved settings file is picked up by itself, as before.

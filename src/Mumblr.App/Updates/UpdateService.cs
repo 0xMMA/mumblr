@@ -1,6 +1,8 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Velopack;
+using Velopack.Locators;
 using Velopack.Sources;
 
 namespace Mumblr.App.Updates;
@@ -17,11 +19,22 @@ public interface IUpdateService
 {
     string? AvailableVersion { get; }
 
+    /// <summary>What was found is older than what is running: the way back from a pre-release.</summary>
+    bool IsWayBack { get; }
+
+    /// <summary>What is running is itself a pre-release. False when it is not an installed build.</summary>
+    bool RunsPreRelease { get; }
+
+    /// <param name="preReleases">
+    /// True takes the newest release of either kind. False takes stable ones only, and on a pre-release
+    /// also an older one, because that is what going back to stable means.
+    /// </param>
     /// <param name="downloadProgress">
     /// Percent complete, raised from a worker thread while the package comes down. The check does
     /// the downloading too, so without this the caller cannot tell a long answer from a hung one.
     /// </param>
-    Task<UpdateService.UpdateCheck> CheckAsync(Action<int>? downloadProgress = null);
+    Task<UpdateService.UpdateCheck> CheckAsync(
+        bool preReleases, Action<int>? downloadProgress = null, CancellationToken cancellationToken = default);
 
     /// <summary>False when there is nothing downloaded to apply, so the caller can say so.</summary>
     bool ApplyAndRestart();
@@ -39,12 +52,36 @@ public sealed class UpdateService : IUpdateService
     /// </summary>
     public const string TokenVariable = "MUMBLR_GITHUB_TOKEN";
 
-    private readonly string repositoryUrl;
-    private ChannelAwareUpdateManager? manager;
+    /// <summary>The two channels release.yml packs for. A name that is not one of its is an empty feed.</summary>
+    internal const string StableChannel = "win";
+    internal const string PreReleaseChannel = "win-beta";
+
+    private readonly Func<IUpdateSource> sourceFactory;
+    private readonly IVelopackLocator? locator;
+    private UpdateManager? manager;
     private UpdateInfo? pending;
 
-    public UpdateService(string repositoryUrl = ProjectUrl) =>
-        this.repositoryUrl = repositoryUrl;
+    // prerelease: true is what lets the pre-releases be seen at all. The source filters with
+    // `includePrereleases || !x.Prerelease`, so it means "stable and pre-release", not "pre-release
+    // only". What keeps the two apart is the channel: a release that carries no
+    // releases.<channel>.json is skipped, and stable releases carry no pre-release feed.
+    //
+    // GitHub is asked for the 10 most recent releases and no more. Pre-releases that pile up push
+    // the newest stable one off that list, and a stable client then stops seeing updates - so
+    // pre-release tags stay rare and throwaway ones get deleted.
+    //
+    // Built anew for every check, because it keeps the token it was built with: setting
+    // MUMBLR_GITHUB_TOKEN would otherwise need a restart to take effect.
+    public UpdateService(string repositoryUrl = ProjectUrl)
+        : this(() => new GithubSource(repositoryUrl, AccessToken, prerelease: true), locator: null)
+    {
+    }
+
+    internal UpdateService(Func<IUpdateSource> sourceFactory, IVelopackLocator? locator)
+    {
+        this.sourceFactory = sourceFactory;
+        this.locator = locator;
+    }
 
     /// <summary>
     /// Why a check produced no update. "Up to date" and "could not ask" look identical from the
@@ -63,56 +100,90 @@ public sealed class UpdateService : IUpdateService
     /// <summary>Null until an update was found and downloaded.</summary>
     public string? AvailableVersion { get; private set; }
 
-    public bool HasUpdate => pending is not null;
+    public bool IsWayBack => pending is { IsDowngrade: true };
+
+    public bool RunsPreRelease
+    {
+        get
+        {
+            try
+            {
+                return ManagerFor(StableChannel, allowOlder: false).CurrentVersion is { IsPrerelease: true };
+            }
+            catch (Exception)
+            {
+                // Not laid out by Velopack, so nothing it could update either.
+                return false;
+            }
+        }
+    }
 
     /// <summary>Looks for a newer release and downloads it, and says what actually happened.</summary>
-    public async Task<UpdateCheck> CheckAsync(Action<int>? downloadProgress = null)
+    public async Task<UpdateCheck> CheckAsync(
+        bool preReleases, Action<int>? downloadProgress = null, CancellationToken cancellationToken = default)
     {
+        manager = null;
+        pending = null;
+        AvailableVersion = null;
+
         try
         {
-            // prerelease: true is what lets a preview build see its own releases at all. Preview
-            // and stable are the same binary - the channel is baked into the package by vpk, not
-            // compiled in - so the flag cannot be decided per build. It has to be the one that
-            // works for both, and it is: the source filters with `includePrereleases || !x.Prerelease`,
-            // so true means "stable and prerelease", not "prerelease only". What keeps the two
-            // apart is the channel: a release that carries no releases.<this channel>.json is
-            // skipped, and stable releases carry no preview feed.
-            //
-            // GitHub is asked for the 10 most recent releases and no more. Preview releases that
-            // pile up push the newest stable one off that list, and a stable client then stops
-            // seeing updates - so preview tags stay rare and throwaway ones get deleted.
-            manager ??= new ChannelAwareUpdateManager(new GithubSource(repositoryUrl, AccessToken, prerelease: true));
+            // The channel is baked into the package by vpk and by default a build only ever asks for
+            // its own. Naming it is what makes the kind of release a setting instead of a matter of
+            // which file was downloaded once.
+            var allowOlder = !preReleases && RunsPreRelease;
+            string[] channels = preReleases ? [PreReleaseChannel, StableChannel] : [StableChannel];
 
-            // A plain `dotnet run` or an unzipped build without the Velopack layout cannot update.
-            if (!manager.IsInstalled)
-                return UpdateCheck.NotInstalled;
+            ChannelAwareUpdateManager? from = null;
+            UpdateInfo? newest = null;
+            var any = false;
 
-            var update = await manager.CheckForUpdatesAsync().ConfigureAwait(false);
-            if (update is null)
+            foreach (var channel in channels)
             {
-                // Null means "nothing newer" and "nothing at all" alike, and those must not sound
-                // the same: a preview install whose channel holds no release - the betas were
-                // deleted, or none was ever cut - would be told it is the latest build forever.
-                var any = await manager.ChannelHasReleasesAsync().ConfigureAwait(false);
-                return any ? UpdateCheck.UpToDate : UpdateCheck.NoReleases;
+                var candidate = ManagerFor(channel, allowOlder);
+
+                // A plain `dotnet run` or an unzipped build without the Velopack layout cannot update.
+                if (!candidate.IsInstalled)
+                    return UpdateCheck.NotInstalled;
+
+                var update = await candidate.CheckForUpdatesAsync().ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (update is null)
+                {
+                    // Null means "nothing newer" and "nothing at all" alike, and those must not sound
+                    // the same: with no release to be found, every build would be the latest one.
+                    any = any || await candidate.ChannelHasReleasesAsync().ConfigureAwait(false);
+                    continue;
+                }
+
+                if (newest is null || update.TargetFullRelease.Version > newest.TargetFullRelease.Version)
+                    (from, newest) = (candidate, update);
             }
 
-            await manager.DownloadUpdatesAsync(update, downloadProgress).ConfigureAwait(false);
+            if (from is null || newest is null)
+                return any ? UpdateCheck.UpToDate : UpdateCheck.NoReleases;
 
-            pending = update;
-            AvailableVersion = update.TargetFullRelease.Version.ToString();
+            await from.DownloadUpdatesAsync(newest, downloadProgress, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            manager = from;
+            pending = newest;
+            AvailableVersion = newest.TargetFullRelease.Version.ToString();
             return UpdateCheck.Available;
         }
         catch (Exception)
         {
             // Offline, rate limited, or a private repository answering 404 to an anonymous client.
             // Never block dictating over an update check - but never claim to be up to date either.
-            // The manager caches the token it was built with, so drop it: setting MUMBLR_GITHUB_TOKEN
-            // would otherwise need a restart to take effect.
-            manager = null;
             return UpdateCheck.Failed;
         }
     }
+
+    private ChannelAwareUpdateManager ManagerFor(string channel, bool allowOlder) => new(
+        sourceFactory(),
+        new UpdateOptions { ExplicitChannel = channel, AllowVersionDowngrade = allowOlder },
+        locator);
 
     private static string? AccessToken
     {
@@ -125,7 +196,7 @@ public sealed class UpdateService : IUpdateService
 
     /// <summary>
     /// Applies the downloaded update and restarts. Only call after the buffer was flushed. False
-    /// when there is nothing to apply - a check that failed since dropped the manager, and
+    /// when there is nothing to apply - a check that failed since dropped what there was, and
     /// returning quietly there is indistinguishable from a button that does nothing.
     /// </summary>
     public bool ApplyAndRestart()
@@ -138,12 +209,13 @@ public sealed class UpdateService : IUpdateService
     }
 
     /// <summary>
-    /// An UpdateManager that can also say whether this build's channel has any release at all.
+    /// An UpdateManager that can also say whether its channel has any release at all.
     /// The source, the channel and the log are protected on the base class, which is the only
     /// reason this subclass exists - a Velopack that moves them breaks the build rather than
     /// quietly returning the wrong answer.
     /// </summary>
-    private sealed class ChannelAwareUpdateManager(IUpdateSource source) : UpdateManager(source)
+    private sealed class ChannelAwareUpdateManager(IUpdateSource source, UpdateOptions options, IVelopackLocator? locator)
+        : UpdateManager(source, options, locator)
     {
         public async Task<bool> ChannelHasReleasesAsync()
         {

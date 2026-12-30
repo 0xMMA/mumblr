@@ -25,6 +25,9 @@ internal static class Program
             .OnAfterInstallFastCallback(_ => PathRegistration.Register())
             .OnAfterUpdateFastCallback(_ => PathRegistration.Register())
             .OnBeforeUninstallFastCallback(_ => PathRegistration.Unregister())
+            // On by default, it installs whatever was downloaded last, without asking - also a
+            // pre-release somebody has switched away from since.
+            .SetAutoApplyOnStartup(false)
             .Run();
 
         TargetDirectory = ResolveTargetDirectory(args);

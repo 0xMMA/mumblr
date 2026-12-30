@@ -46,6 +46,7 @@ jobs:
           # package, and an installed build only ever reads releases.<its own channel>.json - so a
           # build that lands in the wrong feed is invisible to everyone rather than merely
           # mislabelled. An unplanned suffix therefore stops here instead of being guessed at.
+          # UpdateService names both channels to switch between them: rename them there as well.
           if (-not $suffix) {
             $channel = 'win'
             $pre = 'false'

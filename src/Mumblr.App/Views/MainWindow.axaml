@@ -328,6 +328,8 @@
                             <MenuItem Header="{Binding HotkeyMenuText}" Command="{Binding ToggleHotkeysCommand}"
                                       ToolTip.Tip="{Binding HotkeySwitchTooltip}" />
                             <MenuItem Header="{Binding VersionButtonText}" Command="{Binding UseVersionButtonCommand}" />
+                            <MenuItem Header="{Binding UpdateKindMenuText}" Command="{Binding SwitchUpdateKindCommand}"
+                                      ToolTip.Tip="{Binding UpdateKindTooltip}" />
                             <MenuItem Header="Project page" Command="{Binding OpenProjectPageCommand}" />
                         </MenuFlyout>
                     </Button.Flyout>

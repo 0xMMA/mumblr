@@ -940,8 +940,122 @@ public sealed class MainViewModelTests : IDisposable
         await PumpAsync();
 
         viewModel.IsWarning.ShouldBeTrue();
-        viewModel.StatusMessage.ShouldContain("No release on this build's channel");
+        viewModel.StatusMessage.ShouldContain("No release to update to");
         viewModel.HasUpdate.ShouldBeFalse();
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false, "Switch to pre-releases")]
+    [InlineData(true, "Switch to stable releases")]
+    public async Task Updates_are_of_the_kind_that_is_running_until_somebody_says_otherwise(bool runsPreRelease, string menu)
+    {
+        updates.RunsPreRelease = runsPreRelease;
+        var viewModel = CreateViewModel();
+        await PumpAsync();
+
+        updates.AskedForPreReleases.ShouldBe([runsPreRelease]);
+        viewModel.UpdateKindMenuText.ShouldBe(menu);
+        configStore.Load().Updates.PreReleases.ShouldBeNull();
+    }
+
+    [AvaloniaFact]
+    public async Task Switching_the_kind_of_release_is_kept_and_looks_at_once()
+    {
+        var viewModel = CreateViewModel();
+        await PumpAsync();
+        updates.Outcome = UpdateService.UpdateCheck.Available;
+        updates.AvailableVersion = "0.9.9-beta.1";
+
+        await viewModel.SwitchUpdateKindCommand.ExecuteAsync(null);
+
+        updates.AskedForPreReleases.ShouldBe([false, true]);
+        configStore.Load().Updates.PreReleases.ShouldBe(true);
+        viewModel.UpdateKindMenuText.ShouldBe("Switch to stable releases");
+        viewModel.VersionButtonText.ShouldBe("Update to 0.9.9-beta.1 and restart");
+
+        // And back, before it was installed: it must not be on offer any more.
+        updates.Outcome = UpdateService.UpdateCheck.UpToDate;
+        await viewModel.SwitchUpdateKindCommand.ExecuteAsync(null);
+
+        updates.AskedForPreReleases.ShouldBe([false, true, false]);
+        configStore.Load().Updates.PreReleases.ShouldBe(false);
+        viewModel.HasUpdate.ShouldBeFalse();
+        viewModel.StatusMessage.ShouldBe($"v{viewModel.Version} is the latest build.");
+    }
+
+    [AvaloniaFact]
+    public async Task Stable_on_a_pre_release_offers_the_way_back_and_does_not_call_it_an_update()
+    {
+        updates.RunsPreRelease = true;
+        var viewModel = CreateViewModel();
+        await PumpAsync();
+        updates.Outcome = UpdateService.UpdateCheck.Available;
+        updates.AvailableVersion = "0.3.2";
+        updates.IsWayBack = true;
+
+        await viewModel.SwitchUpdateKindCommand.ExecuteAsync(null);
+
+        viewModel.VersionButtonText.ShouldBe("Go back to 0.3.2 and restart");
+        viewModel.StatusMessage.ShouldContain("latest stable release");
+        updates.Applied.ShouldBeFalse();
+
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+        updates.Applied.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task Switching_during_a_download_drops_it_and_the_last_choice_counts()
+    {
+        // The check at every start downloads too, which takes minutes on a slow line.
+        updates.RunsPreRelease = true;
+        updates.Gate = new TaskCompletionSource();
+        updates.DownloadProgress = [42];
+        var viewModel = CreateViewModel();
+        await PumpAsync();
+        viewModel.VersionButtonText.ShouldBe("Downloading 42%");
+
+        var toStable = viewModel.SwitchUpdateKindCommand.ExecuteAsync(null);
+        var andBack = viewModel.SwitchUpdateKindCommand.ExecuteAsync(null);
+        await PumpAsync();
+        updates.Outcome = UpdateService.UpdateCheck.Available;
+        updates.AvailableVersion = "0.9.9-beta.2";
+        updates.Gate.SetResult();
+        await toStable;
+        await andBack;
+        await PumpAsync();
+
+        updates.AskedForPreReleases[^1].ShouldBeTrue();
+        configStore.Load().Updates.PreReleases.ShouldBe(true);
+        viewModel.VersionButtonText.ShouldBe("Update to 0.9.9-beta.2 and restart");
+        viewModel.UpdateActivity.ShouldBe(UpdateActivity.None);
+    }
+
+    [AvaloniaFact]
+    public async Task A_switch_that_could_not_be_saved_still_says_so_after_looking()
+    {
+        var viewModel = CreateViewModel();
+        await PumpAsync();
+        MakeConfigUnwritable();
+
+        await viewModel.SwitchUpdateKindCommand.ExecuteAsync(null);
+
+        updates.AskedForPreReleases.ShouldBe([false, true]);
+        viewModel.IsWarning.ShouldBeTrue();
+        viewModel.StatusMessage.ShouldContain("settings file could not be saved");
+    }
+
+    [AvaloniaFact]
+    public async Task The_kind_of_release_picked_in_another_window_counts_here_too()
+    {
+        var viewModel = CreateViewModel();
+        await PumpAsync();
+
+        AnotherWindowWrites(c => c.Updates.PreReleases = true);
+        viewModel.OnConfigFileChanged();
+        await PumpAsync();
+
+        viewModel.UpdateKindMenuText.ShouldBe("Switch to stable releases");
+        updates.AskedForPreReleases.ShouldBe([false, true]);
     }
 
     [AvaloniaFact]
@@ -2721,7 +2835,7 @@ public sealed class MainViewModelTests : IDisposable
 
         viewModel.SelectedDevice!.Id.ShouldBe("dev-2");
         viewModel.IsWarning.ShouldBeTrue();
-        viewModel.StatusMessage.ShouldContain("config");
+        viewModel.StatusMessage.ShouldContain("settings file could not be saved");
     }
 
     [AvaloniaFact]

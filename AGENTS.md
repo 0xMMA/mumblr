@@ -120,6 +120,10 @@ lines verbatim.
   holding only the `.nupkg`. Rename on the release afterwards, through the GitHub API —
   `releases.<channel>.json` references only the `.nupkg`, so the installer and the portable zip are free
   to be renamed.
+- **Velopack installs a downloaded update at the next start unless told not to**, whatever channel it came
+  from. `SetAutoApplyOnStartup(false)` in `Program` is what lets somebody switch away from a pre-release
+  that is already on the disk. `UpdateService` names the channels `win` and `win-beta`; they have to match
+  `release.yml`, and a name that does not is an empty feed, not an error.
 - **`strings` reads ASCII by default and .NET literals are UTF-16.** Plain `strings` reports a
   shipped string as missing when it is there. Use `strings -el`.
 - **A shipped default lives on in every `config.json`.** The file is written in full on first

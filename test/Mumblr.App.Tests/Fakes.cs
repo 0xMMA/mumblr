@@ -288,6 +288,12 @@ public sealed class FakeUpdateService : IUpdateService
 {
     public UpdateService.UpdateCheck Outcome { get; set; } = UpdateService.UpdateCheck.UpToDate;
     public string? AvailableVersion { get; set; }
+    public bool IsWayBack { get; set; }
+    public bool RunsPreRelease { get; set; }
+
+    /// <summary>What each check asked for, in order.</summary>
+    public List<bool> AskedForPreReleases { get; } = [];
+
     public bool Applied { get; private set; }
     public int Checks { get; private set; }
     public int ApplyAttempts { get; private set; }
@@ -301,15 +307,26 @@ public sealed class FakeUpdateService : IUpdateService
     /// <summary>Held open so a test can look at the window while the check is still running.</summary>
     public TaskCompletionSource? Gate { get; set; }
 
-    public async Task<UpdateService.UpdateCheck> CheckAsync(Action<int>? downloadProgress = null)
+    public async Task<UpdateService.UpdateCheck> CheckAsync(
+        bool preReleases, Action<int>? downloadProgress = null, CancellationToken cancellationToken = default)
     {
         Checks++;
+        AskedForPreReleases.Add(preReleases);
 
         foreach (var percent in DownloadProgress)
             downloadProgress?.Invoke(percent);
 
         if (Gate is not null)
-            await Gate.Task;
+        {
+            try
+            {
+                await Gate.Task.WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return UpdateService.UpdateCheck.Failed;
+            }
+        }
 
         return Outcome;
     }
