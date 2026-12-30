@@ -51,8 +51,14 @@ public sealed class FakeElevenLabsServer : IAsyncDisposable
         """{"message_type":"committed_transcript","text":"fertiger Satz"}""",
     ];
 
-    /// <summary>Messages it sends once it is told to commit, each a moment after the one before.</summary>
-    public List<string> CommitReplies { get; set; } = [];
+    /// <summary>
+    /// Messages it sends once it is told to commit, each a moment after the one before. The real one always
+    /// answers, with an empty segment when there is nothing left.
+    /// </summary>
+    public List<string> CommitReplies { get; set; } = ["""{"message_type":"committed_transcript","text":""}"""];
+
+    /// <summary>Ends the session in place of an answer.</summary>
+    public bool EndsAtCommit { get; set; }
 
     /// <summary>Drops the line at the goodbye instead of returning it, as the real one does now and then.</summary>
     public bool HangsUp { get; set; }
@@ -127,11 +133,19 @@ public sealed class FakeElevenLabsServer : IAsyncDisposable
                 current.RealtimeMessages.Add(JsonDocument.Parse(json).RootElement.Clone());
 
                 if (current.RealtimeMessages[^1].GetProperty("commit").GetBoolean())
+                {
+                    if (current.EndsAtCommit)
+                    {
+                        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "session_time_limit", CancellationToken.None);
+                        break;
+                    }
+
                     foreach (var reply in current.CommitReplies)
                     {
                         await Send(socket, reply);
-                        await Task.Delay(40);
+                        await Task.Delay(10);
                     }
+                }
 
                 if (replied)
                     continue;

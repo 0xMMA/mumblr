@@ -3055,8 +3055,10 @@ public sealed class MainViewModelTests : IDisposable
         herdr.Targets.ShouldBe([userWasAway ? null : herdr.Found[0]]);
     }
 
-    [AvaloniaFact]
-    public async Task The_last_words_do_not_go_out_before_it_is_known_where_to()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_last_words_do_not_go_out_before_it_is_known_where_to(bool userLeaves)
     {
         var viewModel = CreateViewModel();
         await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
@@ -3070,10 +3072,30 @@ public sealed class MainViewModelTests : IDisposable
         viewModel.HerdrButtonText.ShouldBe("Sending\u2026");
         herdr.Targets.ShouldBeEmpty();
 
+        if (userLeaves)
+            viewModel.WindowActivated(false);
+
         herdr.LookGate.SetResult();
         await sending;
 
-        herdr.Targets.ShouldBe([herdr.Found[0]]);
+        herdr.Targets.ShouldBe([userLeaves ? null : herdr.Found[0]]);
+    }
+
+    [AvaloniaFact]
+    public async Task What_is_on_its_way_stays_so_when_the_next_take_begins()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Der Text.";
+        herdr.Gate = new();
+        var sending = viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        await PumpAsync();
+
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+
+        viewModel.IsRecording.ShouldBeTrue();
+        viewModel.HerdrButtonText.ShouldBe("Sending\u2026");
+        herdr.Gate.SetResult();
+        await sending;
     }
 
     [AvaloniaFact]

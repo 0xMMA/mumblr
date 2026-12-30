@@ -275,7 +275,7 @@ public class RealtimeSttProtocolTests
         server.RealtimeReplies = [];
         server.CommitReplies = [.. replies.Select(Committed)];
         // Far longer than the test may take: it has to know that it is done, not to give up.
-        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key") { Patience = (TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1)) };
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key") { ListenFor = TimeSpan.FromMinutes(1) };
         var committed = new List<string>();
         engine.SegmentCommitted += committed.Add;
 
@@ -284,6 +284,47 @@ public class RealtimeSttProtocolTests
         await engine.StopAsync(token).WaitAsync(TimeSpan.FromSeconds(10), token);
 
         committed.ShouldBe(replies.Where(reply => reply.Length > 0));
+    }
+
+    [Fact]
+    public async Task What_was_said_after_a_pause_is_heard_with_the_waits_it_ships_with()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var server = await FakeElevenLabsServer.StartAsync();
+        server.RealtimeReplies = [];
+        server.CommitReplies = [Committed("vor der Pause"), Committed("und danach")];
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key");
+        var committed = new List<string>();
+        engine.SegmentCommitted += committed.Add;
+
+        await engine.StartAsync(Options(server.BaseUrl), token);
+        await engine.PushAudioAsync(new byte[3200], token);
+        await engine.StopAsync(token);
+
+        committed.ShouldBe(["vor der Pause", "und danach"]);
+    }
+
+    [Theory]
+    [InlineData(false, "The last words did not arrive")]
+    [InlineData(true, "ElevenLabs ended the session")]
+    public async Task A_take_without_its_end_has_failed(bool ends, string message)
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var server = await FakeElevenLabsServer.StartAsync();
+        server.RealtimeReplies = [];
+        server.CommitReplies = [];
+        server.EndsAtCommit = ends;
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key");
+        // Only where nothing comes at all may it be this wait that ends it.
+        engine.AnswerWithin = ends ? TimeSpan.FromMinutes(1) : TimeSpan.FromMilliseconds(100);
+        var failures = new List<Exception>();
+        engine.Failed += failures.Add;
+
+        await engine.StartAsync(Options(server.BaseUrl), token);
+        await engine.PushAudioAsync(new byte[3200], token);
+        await engine.StopAsync(token).WaitAsync(TimeSpan.FromSeconds(10), token);
+
+        failures.ShouldHaveSingleItem().Message.ShouldBe(message);
     }
 
     [Fact]

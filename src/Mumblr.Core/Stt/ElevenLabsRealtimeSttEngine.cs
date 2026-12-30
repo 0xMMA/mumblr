@@ -34,12 +34,27 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
     /// <summary>All words are in and the line is being cut. What happens to it now is nobody's failure.</summary>
     private volatile bool saidGoodbye;
 
+    /// <summary>The first failure is the one to report; that the line is dead afterwards only follows from it.</summary>
+    private int failures;
+
+    private TimeSpan connecting;
+
+    /// <summary>The server answers every commit, so silence means that the end is missing.</summary>
+    internal TimeSpan AnswerWithin { get; set; } = TimeSpan.FromSeconds(5);
+
     /// <summary>
-    /// How long a second segment may take behind the first, and how long after the stop one may still come.
-    /// Measured: 45 ms behind it, and 140 to 230 ms after the stop.
+    /// How long after the stop a second segment may still come. The answer takes the way there and back and up
+    /// to 120 ms on top of it, and connecting took that way about four times. A slow name server must not make
+    /// it endless.
     /// </summary>
-    internal (TimeSpan BehindTheFirst, TimeSpan AfterTheStop) Patience { get; set; } =
-        (TimeSpan.FromMilliseconds(120), TimeSpan.FromMilliseconds(300));
+    private TimeSpan ListenAfterTheStop =>
+        TimeSpan.FromMilliseconds(Math.Min(1000, connecting.TotalMilliseconds / 4 + 200));
+
+    /// <summary>And how long behind the first one, which may itself be late. Measured: 30 to 85 ms.</summary>
+    private static readonly TimeSpan ListenBehindTheFirst = TimeSpan.FromMilliseconds(120);
+
+    /// <summary>For the tests, in place of both.</summary>
+    internal TimeSpan? ListenFor { get; set; }
 
     public ElevenLabsRealtimeSttEngine(Func<string>? apiKeyFactory = null, Func<ClientWebSocket>? socketFactory = null)
     {
@@ -64,8 +79,10 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
 
         try
         {
-            using var connecting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, stopped.Token);
-            await ws.ConnectAsync(uri, connecting.Token).ConfigureAwait(false);
+            using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, stopped.Token);
+            var startedAt = Stopwatch.GetTimestamp();
+            await ws.ConnectAsync(uri, cancelled.Token).ConfigureAwait(false);
+            connecting = Stopwatch.GetElapsedTime(startedAt);
 
             // Published first and asked second: a stop in between finds the socket or is found here.
             socket = ws;
@@ -136,11 +153,15 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
                 await SendChunkAsync(ws, tail, commit: true, cancellationToken).ConfigureAwait(false);
                 var stoppedAt = Stopwatch.GetTimestamp();
 
-                // Nothing within five seconds: everything already committed is in the buffer.
-                if (await ArrivesAsync(last.First, TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false))
+                if (await ArrivesAsync(last.First, AnswerWithin, cancellationToken).ConfigureAwait(false))
                 {
-                    var rest = Patience.AfterTheStop - Stopwatch.GetElapsedTime(stoppedAt);
-                    await ArrivesAsync(last.All, rest > Patience.BehindTheFirst ? rest : Patience.BehindTheFirst, cancellationToken).ConfigureAwait(false);
+                    var rest = ListenAfterTheStop - Stopwatch.GetElapsedTime(stoppedAt);
+                    await ArrivesAsync(last.All, ListenFor ?? (rest > ListenBehindTheFirst ? rest : ListenBehindTheFirst), cancellationToken).ConfigureAwait(false);
+                }
+                else if (!cancellationToken.IsCancellationRequested)
+                {
+                    // Everything committed before is in the buffer. Whoever sends it on has to know that it has no end.
+                    Fail(new TimeoutException("The last words did not arrive"));
                 }
 
                 await SayGoodbyeAsync(ws).ConfigureAwait(false);
@@ -148,7 +169,7 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Failed?.Invoke(ex);
+            Fail(ex);
         }
         finally
         {
@@ -165,6 +186,12 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
         }
     }
 
+    private void Fail(Exception ex)
+    {
+        if (Interlocked.Exchange(ref failures, 1) == 0)
+            Failed?.Invoke(ex);
+    }
+
     private static async Task<bool> ArrivesAsync(Task words, TimeSpan within, CancellationToken cancellationToken)
     {
         try
@@ -179,8 +206,8 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
     }
 
     /// <summary>
-    /// Says that this is the end and does not wait for the reply. It takes as long as the way there and back,
-    /// and now and then the server just hangs up, which made a failure of a take that was complete.
+    /// Says that this is the end and does not wait for the reply. The server sends no more words after it, and
+    /// now and then it just hangs up, which made a failure of a take that was complete.
     /// </summary>
     private async Task SayGoodbyeAsync(ClientWebSocket ws)
     {
@@ -232,7 +259,11 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
             {
                 var result = await ws.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
                 if (result.MessageType == WebSocketMessageType.Close)
+                {
+                    if (!saidGoodbye)
+                        Fail(new IOException("ElevenLabs ended the session"));
                     break;
+                }
 
                 message.Write(buffer, 0, result.Count);
                 if (!result.EndOfMessage)
@@ -250,7 +281,7 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
         catch (Exception ex)
         {
             if (!saidGoodbye)
-                Failed?.Invoke(ex);
+                Fail(ex);
         }
         finally
         {
@@ -289,7 +320,7 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
 
             default:
                 if (message.Error is { Length: > 0 })
-                    Failed?.Invoke(new InvalidOperationException($"ElevenLabs realtime error ({message.Type}): {message.Error}"));
+                    Fail(new InvalidOperationException($"ElevenLabs realtime error ({message.Type}): {message.Error}"));
                 break;
         }
     }

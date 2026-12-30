@@ -118,13 +118,16 @@ public class HerdrClientTests
         calls.ShouldHaveSingleItem().ShouldBe(["--machine", "b2", "pane", "send-text", "w3:p1", "\e[200~Hallo\e[201~"]);
     }
 
-    [Fact]
-    public async Task One_found_too_long_ago_is_because_the_agent_may_be_asking_something_by_now()
+    [Theory]
+    [InlineData("idle", 2.1)]
+    [InlineData("working", 0.4)] // this one can begin to ask at any moment
+    public async Task One_found_too_long_ago_is_because_the_agent_may_be_asking_something_by_now(string status, double seconds)
     {
+        panes = Pane(status: status);
         var client = Client();
         var target = await client.FindTargetAsync(TestContext.Current.CancellationToken);
         panes = Pane(status: "blocked");
-        clock.Now = TimeSpan.FromSeconds(2.1);
+        clock.Now = TimeSpan.FromSeconds(seconds);
 
         var result = await client.PasteAsync("Ja mach das", target, TestContext.Current.CancellationToken);
 

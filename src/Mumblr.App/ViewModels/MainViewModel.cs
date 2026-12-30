@@ -330,6 +330,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(HerdrButtonText), nameof(CanSendToHerdr))]
     private bool isSending;
 
+    /// <summary>The first part of sending, when it was pressed during a take. The next take may begin in the second.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HerdrButtonText))]
+    private bool isAwaitingLastWords;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HerdrButtonText))]
     private bool justSent;
@@ -644,7 +649,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// nothing is on its way yet.
     /// </summary>
     public string HerdrButtonText => IsSending
-        ? IsRecording ? "Writing\u2026" : "Sending\u2026"
+        ? IsAwaitingLastWords ? "Writing\u2026" : "Sending\u2026"
         : JustSent ? "Sent" : "To herdr";
 
     /// <summary>During a take as well: it is how one ends that was meant for the terminal from the start.</summary>
@@ -2150,6 +2155,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!CanSendToHerdr)
             return;
 
+        IsAwaitingLastWords = IsRecording;
         IsSending = true;
         HerdrResult result;
         string sent;
@@ -2162,6 +2168,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (IsRecording)
             {
                 await StopRecordingAsync();
+                IsAwaitingLastWords = false;
 
                 if (isClosing)
                     return;
@@ -2192,13 +2199,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             sent = editor.Text;
             var outgoing = OutgoingText;
-            // Somebody who has been away may be looking at another pane by now.
             var target = looking is not null && departures == departuresBefore ? await looking : null;
-            result = await herdr.PasteAsync(outgoing, target);
+            // Somebody who has been away may be looking at another pane by now.
+            result = await herdr.PasteAsync(outgoing, departures == departuresBefore ? target : null);
         }
         finally
         {
             IsSending = false;
+            IsAwaitingLastWords = false;
         }
 
         if (!result.Success)
@@ -2680,7 +2688,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(RecordButtonText));
         OnPropertyChanged(nameof(RecordButtonTooltip));
-        OnPropertyChanged(nameof(HerdrButtonText));
         OnPropertyChanged(nameof(HerdrButtonTooltip));
         OnPropertyChanged(nameof(PageHint));
     }

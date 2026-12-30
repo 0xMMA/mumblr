@@ -10,8 +10,10 @@ release.
   pressed too early, it does nothing in mumblr either.
 - **The text is in herdr sooner** when you are looking at another machine there. mumblr asks which pane it is
   while the last words are still being written, and not afterwards.
-- **A complete recording is no longer reported as failed.** Now and then ElevenLabs hangs up the moment it has
-  sent the last words. mumblr took that for an error, and **To herdr** then held the text back.
+- **A complete recording is no longer reported as failed.** Now and then ElevenLabs hangs up instead of saying
+  goodbye. mumblr took that for an error, and **To herdr** then held the text back.
+- **A recording without its end is.** If the last words do not arrive, or ElevenLabs ends the session early,
+  the window says so, and **To herdr** does not send half a text.
 
 ## 0.4.0
 

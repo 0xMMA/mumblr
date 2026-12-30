@@ -156,9 +156,10 @@ public sealed class MainWindowTests : IDisposable
         engines.Last!.StopGate = words;
         herdr.Gate = arrival;
 
-        async Task PressAsync(string button, string text, int pasted)
+        var button = window.FindControl<Button>("HerdrButton")!;
+        async Task PressAsync(string says, string text, int pasted)
         {
-            viewModel.HerdrButtonText.ShouldBe(button);
+            button.Content.ShouldBe(says);
             for (var i = 0; i < 2; i++)
             {
                 window.KeyPressQwerty(key, RawInputModifiers.None);
@@ -166,14 +167,13 @@ public sealed class MainWindowTests : IDisposable
                 await PumpAsync();
             }
 
-            viewModel.HerdrButtonText.ShouldBe(button);
             window.Text.ShouldBe(text);
             herdr.Pasted.Count.ShouldBe(pasted);
             engines.Created.Count.ShouldBe(1);
             claude.Calls.ShouldBeEmpty();
         }
 
-        var at = Middle(window.FindControl<Button>("HerdrButton")!, window);
+        var at = Middle(button, window);
         window.MouseDown(at, MouseButton.Left);
         window.MouseUp(at, MouseButton.Left);
         await PumpAsync();

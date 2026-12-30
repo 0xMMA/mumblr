@@ -47,10 +47,15 @@ public sealed class HerdrClient : IHerdr
     private const int ChunkLength = 12_000;
 
     /// <summary>
-    /// After that an agent can have begun to ask something, and would take the text for the answer. A long take
-    /// in Batch is worked on for longer than this.
+    /// After that it is looked for again. A long take in Batch is worked on for longer than this.
     /// </summary>
     private static readonly TimeSpan TargetLifetime = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// An agent at work can begin to ask something at any moment, and would take the text for the answer. This is
+    /// no more than it can do anyway while the text is on its way.
+    /// </summary>
+    private static readonly TimeSpan BusyTargetLifetime = TimeSpan.FromMilliseconds(300);
 
     private readonly Func<string?> find;
     private readonly HerdrCall call;
@@ -91,7 +96,7 @@ public sealed class HerdrClient : IHerdr
 
     public async Task<HerdrResult> PasteAsync(string text, HerdrTarget? target = null, CancellationToken cancellationToken = default)
     {
-        if (target is null || time.GetElapsedTime(target.FoundAt) > TargetLifetime)
+        if (target is null || time.GetElapsedTime(target.FoundAt) > (target.Pane is { IsQuiet: false } ? BusyTargetLifetime : TargetLifetime))
             target = await FindTargetAsync(cancellationToken).ConfigureAwait(false);
 
         if (target is not { Problem: null, Pane: { } pane })
@@ -255,6 +260,9 @@ public sealed class HerdrClient : IHerdr
 
     internal sealed record Pane(string Id, string? Agent, string? Status, string? Directory)
     {
+        /// <summary>Nobody in it who could ask something without having been told something first.</summary>
+        public bool IsQuiet => Agent is null || Status is "idle" or "done";
+
         /// <summary>"claude in mumblr": which of the panes it was, in words that are on the screen over there.</summary>
         public string Name
         {
