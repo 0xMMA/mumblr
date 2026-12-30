@@ -15,6 +15,7 @@ using CommunityToolkit.Mvvm.Input;
 using Mumblr.App.Attention;
 using Mumblr.App.Config;
 using Mumblr.App.Audio;
+using Mumblr.App.Herdr;
 using Mumblr.App.Hotkeys;
 using Mumblr.App.Updates;
 using Mumblr.Core.Audio;
@@ -647,7 +648,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         (IsRecording ? "Stop, and put the whole text" : "Put the whole text")
         + " into the pane you are looking at in herdr"
         + (CopiesNote ? ", with the dictation note in front" : string.Empty)
-        + ". It stays in the input there until you press Enter.";
+        + ", and go there. It stays in the input until you press Enter.";
 
     public string PinTooltip => IsPinned ? "In front of other windows. Click to let them cover it." : "Keep this window in front of all others";
 
@@ -2175,7 +2176,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             IsWarning = false;
         if (!IsWarning)
             Inform(result.Message);
+
+        // The one thing left to do is over there: Enter. Whoever has gone somewhere else while this was on its
+        // way is not called back from it.
+        if (windowIsActive && !isClosing)
+            await Task.Run(ShowHerdr);
     }
+
+    /// <summary>A seam: the tests have no other window to go to.</summary>
+    internal Func<bool> ShowHerdr { get; set; } = HerdrWindow.Activate;
 
     /// <summary>Remembered for the next start, and only for that: another open window keeps its place.</summary>
     [RelayCommand]

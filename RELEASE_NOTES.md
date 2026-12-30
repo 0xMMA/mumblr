@@ -30,7 +30,7 @@ closed it.
   `keyterms` if you say the word.
 - **To herdr.** With [herdr](https://herdr.dev) installed, a button next to **Copy** puts the text into
   the pane you are looking at, on whichever machine it is. During a recording it stops and sends in one
-  press. It arrives as a paste; Enter stays yours.
+  press. It arrives as a paste, and herdr's window comes to the front, so all that is left is Enter.
 - **A pin** at the bottom keeps the window in front of the others.
 - **Clear** at the bottom empties the page. It wants to be held for a moment, and it can be undone.
 - **The file name opens the file.** What you change in the other program is on the page when you come

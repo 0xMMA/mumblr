@@ -2819,6 +2819,43 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task After_the_text_the_user_goes_to_herdr_too()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Der Text.";
+        var pastedBefore = -1;
+        viewModel.ShowHerdr = () =>
+        {
+            pastedBefore = herdr.Pasted.Count;
+            return true;
+        };
+
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+
+        pastedBefore.ShouldBe(1);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false, true)] // nothing over there to press Enter on
+    [InlineData(true, false)] // gone somewhere else in the meantime
+    public async Task Nobody_is_taken_to_herdr_without_a_reason(bool arrives, bool stillHere)
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Der Text.";
+        herdr.Result = new(arrives, "herdr says something");
+        herdr.Gate = new();
+        var shown = false;
+        viewModel.ShowHerdr = () => shown = true;
+
+        var sending = viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        viewModel.WindowActivated(stillHere);
+        herdr.Gate.SetResult();
+        await sending;
+
+        shown.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
     public async Task Nothing_is_sent_after_the_window_was_closed()
     {
         var viewModel = CreateViewModel();

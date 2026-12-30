@@ -163,6 +163,9 @@ lines verbatim.
   `herdr machine list --json` - not in herdr's documentation, only in its output. No `selected`, no guess.
 - **`herdr pane send-text` writes bytes, not a paste.** A `\r` in them is Enter. `HerdrPaste` strips every
   control character and puts the paste markers on; nothing goes to a pane around it.
+- **A program in a terminal has no window of its own.** `HerdrWindow` attaches to its console for a moment
+  and asks who owns that console's invisible window, which is how Windows Terminal names itself. The process
+  that started it is only the second choice: Windows Terminal is one process with several windows.
 - **The dictation file can change under the window** since its name opens it. `Flush` takes such a change
   in first - except while `claudeHasFile`, when what is in it is a half-finished edit, and that lasts until
   a write has gone through, not until Claude has ended.

@@ -80,8 +80,10 @@ If [herdr](https://herdr.dev) is installed on the same computer, there is a seco
 on one of the machines you have connected over SSH. Pressed during a recording it stops the recording
 first and waits for the last words.
 
-The text arrives as a paste and stays in the input. mumblr never presses Enter: you read it over there
-and send it yourself. An agent that is waiting for an answer gets nothing, because the text would be
+The text arrives as a paste and stays in the input, and the window herdr runs in comes to the front.
+mumblr never presses Enter: you read it over there and send it yourself, with that one key. If you have
+gone to another window in the meantime, you stay there. In a terminal with several tabs the window comes to
+the front with the tab that was open last. An agent that is waiting for an answer gets nothing, because the text would be
 taken for the answer. A pane without an agent in it gets the text as one line, so that no shell runs
 it line by line.
 
