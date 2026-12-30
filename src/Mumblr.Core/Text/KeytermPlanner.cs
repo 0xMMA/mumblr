@@ -1,10 +1,15 @@
 namespace Mumblr.Core.Text;
 
 /// <summary>Keyterm limits per backend, and per billing rule. Batch allows far more terms than realtime.</summary>
-public readonly record struct KeytermLimits(int MaxTerms, int MaxTermLength)
+public readonly record struct KeytermLimits(int MaxTerms, int MaxTermLength, int MaxTotalLength = int.MaxValue)
 {
     public static readonly KeytermLimits Batch = new(1000, 50);
-    public static readonly KeytermLimits Realtime = new(50, 20);
+
+    /// <summary>
+    /// Tried against both realtime models in December 2026: 101 terms are refused, and so are more than
+    /// 1000 characters over all of them.
+    /// </summary>
+    public static readonly KeytermLimits Realtime = new(100, 50, 1000);
 
     /// <summary>
     /// A command is a few seconds of speech, and more than 100 keyterms bill every batch request
@@ -32,6 +37,7 @@ public static class KeytermPlanner
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = new List<string>();
+        var total = 0;
 
         foreach (var raw in keyterms)
         {
@@ -40,10 +46,14 @@ public static class KeytermPlanner
                 continue;
             if (!IsAcceptable(term))
                 continue;
+            // Skipped, not the end of it: a shorter one further down still fits.
+            if (total + term.Length > limits.MaxTotalLength)
+                continue;
             if (!seen.Add(term))
                 continue;
 
             result.Add(term);
+            total += term.Length;
             if (result.Count == limits.MaxTerms)
                 break;
         }

@@ -6,8 +6,8 @@ using Mumblr.Core.Text;
 namespace Mumblr.Core.Stt;
 
 /// <summary>
-/// Scribe v2 batch: buffers the whole take and sends one POST at stop.
-/// Slower to first text than realtime, but the most accurate and it takes 1000 keyterms.
+/// Scribe in one piece: buffers the whole take and sends one POST at stop.
+/// Slower to first text than realtime, but it takes 1000 keyterms.
 /// </summary>
 public sealed class ElevenLabsBatchSttEngine : ISttEngine, IClipTranscriber
 {

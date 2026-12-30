@@ -27,6 +27,21 @@ public static class EditUndo
             : null;
     }
 
+    /// <summary>
+    /// Where a place in the text is after the text was changed around it. The end stays the end, whatever
+    /// was put there.
+    /// </summary>
+    public static int Follow(int position, string before, string after)
+    {
+        if (position >= before.Length)
+            return after.Length;
+
+        var change = Span.Between(before, after);
+        return position <= change.Start ? position
+            : position >= change.OldEnd ? position + after.Length - before.Length
+            : change.NewEnd;
+    }
+
     /// <summary>The one stretch that differs: from where, to where in the old text, to where in the new one.</summary>
     private readonly record struct Span(int Start, int OldEnd, int NewEnd)
     {

@@ -21,6 +21,19 @@ public class EditUndoTests
         EditUndo.Apply(before, after, now).ShouldBe(expected);
 
     [Theory]
+    [InlineData("Eins.| Zwei.", "Eins. Zwei. Drei.", "Eins.| Zwei. Drei.")]
+    [InlineData("Eins.| Zwei.", "Null. Eins. Zwei.", "Null. Eins.| Zwei.")]
+    [InlineData("Eins. Zwei.|", "Eins. Zwei. Drei.", "Eins. Zwei. Drei.|")]
+    [InlineData("Eins. Zw|ei. Drei.", "Eins. Neu. Drei.", "Eins. Neu|. Drei.")]
+    [InlineData("|", "Neu.", "Neu.|")]
+    public void A_place_in_the_text_moves_with_it(string before, string after, string expected)
+    {
+        var position = EditUndo.Follow(before.IndexOf('|'), before.Replace("|", ""), after);
+
+        after.Insert(position, "|").ShouldBe(expected);
+    }
+
+    [Theory]
     [InlineData("alt", "ganz neuer Text", "ganz wirklich neuer Text")]
     [InlineData("alt", "neu", "")]
     public void A_change_inside_the_edit_cannot_be_told_from_it(string before, string after, string now) =>

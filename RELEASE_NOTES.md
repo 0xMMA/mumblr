@@ -22,8 +22,19 @@ closed it.
 - **One field instead of the buttons.** Type what Claude should change and press Enter, or hold the
   button in the same place and say it. A `/` lists the skills and commands of your own Claude Code,
   with `/grammar` and `/prompt` on top - those are the two buttons that were there before.
-- **Copy says that the text was spoken.** One line in front tells the reader that it went through
-  speech-to-text and that a word may be misheard. On from the start; the **Dictation note** checkbox
+- **A newer transcription model.** Realtime uses Scribe v3 Live now and Batch Scribe v3, at the same
+  price. In a small comparison - synthetic voices, German developer talk with English terms - Realtime
+  got about 30% fewer words wrong than before and Batch about 15%. A model you typed into the settings file yourself stays; `realtimeModel` and
+  `batchModel` under `stt` pick another one. Realtime also takes 100 keyterms instead of 50.
+- **To herdr.** With [herdr](https://herdr.dev) installed, a button next to **Copy** puts the text into
+  the pane you are looking at, on whichever machine it is. During a recording it stops and sends in one
+  press. It arrives as a paste; Enter stays yours.
+- **A pin** at the bottom keeps the window in front of the others.
+- **Clear** at the bottom empties the page. It wants to be held for a moment, and it can be undone.
+- **The file name opens the file.** What you change in the other program is on the page when you come
+  back. Until now the next save would have written over it.
+- **Copy says that the text was spoken.** One short line in front tells the reader that it went through
+  speech-to-text. On from the start; the **Dictation note** checkbox
   under **Copy** switches it off, and `copy.note` in the settings file rewords it. The file itself never gets it.
 - **An edit shows up, offers an undo and leaves.** What Claude changed appears over the text for ten
   seconds, counted from when you are back at the window. The whole list is under **Edits**, where
@@ -60,6 +71,8 @@ Fixed along the way:
   while a recording is still being paused for a command is part of the command.
 - A dictation file held by a sync client or a virus scanner no longer locks the window.
 - Ctrl+Z no longer changes the text while it is locked.
+- The microphone's sound is filtered before it is brought down to the 16 kHz that ElevenLabs gets. The
+  hiss of an s used to fold back into it as a tone that nobody made.
 
 **If you wrote prompts of your own:** the files in `%APPDATA%\mumblr\prompts` are not read any more
 and are not touched. Move one to `%USERPROFILE%\.claude\commands` and it is a command under its file

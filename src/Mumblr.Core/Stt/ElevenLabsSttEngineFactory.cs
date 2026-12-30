@@ -25,7 +25,7 @@ public static class SttSessionOptionsFactory
 {
     public static SttSessionOptions ForRecording(MumblrConfig config, SttMode mode) => new()
     {
-        ModelId = mode == SttMode.Realtime ? config.Stt.RealtimeModelId : config.Stt.BatchModelId,
+        ModelId = mode == SttMode.Realtime ? config.Stt.ResolveRealtimeModel() : config.Stt.ResolveBatchModel(),
         Keyterms = config.Keyterms,
         NoVerbatim = config.Stt.NoVerbatim,
         LanguageCode = LanguageOrNull(config.Stt.LanguageCode),
@@ -38,7 +38,7 @@ public static class SttSessionOptionsFactory
     /// <summary>The command clip always goes through batch, whatever channel 1 is set to.</summary>
     public static SttSessionOptions ForCommandClip(MumblrConfig config) => new()
     {
-        ModelId = config.Stt.BatchModelId,
+        ModelId = config.Stt.ResolveBatchModel(),
         Keyterms = KeytermPlanner.Plan(config.Keyterms, KeytermLimits.CommandClip),
         NoVerbatim = true,
         LanguageCode = LanguageOrNull(config.Stt.LanguageCode),

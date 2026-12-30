@@ -30,13 +30,36 @@ public static class ConfigMigration
         "6180570108ed9c1bf31c20aa3c59631ac91f1f56727cdbdcbbddbc95cc2e3183", // 0.3.1 file not yet called a transcript
     ];
 
-    /// <summary>Replaces unedited legacy defaults with the current ones. True when anything changed.</summary>
+    /// <summary>Brings an older file up to date. True when anything changed.</summary>
     public static bool Apply(MumblrConfig config)
     {
-        if (!LegacyHeaderPrompts.Contains(Fingerprint(config.Claude.HeaderPrompt)))
+        var changed = false;
+
+        if (LegacyHeaderPrompts.Contains(Fingerprint(config.Claude.HeaderPrompt)))
+        {
+            config.Claude.HeaderPrompt = ClaudeConfig.DefaultHeaderPrompt;
+            changed = true;
+        }
+
+        return MoveModels(config.Stt) || changed;
+    }
+
+    /// <summary>
+    /// The model keys carried the shipped default in every file. That one is dropped, so the current
+    /// default applies; anything else was typed in and moves to the key that says so.
+    /// </summary>
+    private static bool MoveModels(SttConfig stt)
+    {
+        if (stt.BatchModelId is null && stt.RealtimeModelId is null)
             return false;
 
-        config.Claude.HeaderPrompt = ClaudeConfig.DefaultHeaderPrompt;
+        if (stt.BatchModelId is { } batch && batch.Trim() != "scribe_v2")
+            stt.BatchModel ??= batch;
+        if (stt.RealtimeModelId is { } realtime && realtime.Trim() != "scribe_v2_realtime")
+            stt.RealtimeModel ??= realtime;
+
+        stt.BatchModelId = null;
+        stt.RealtimeModelId = null;
         return true;
     }
 

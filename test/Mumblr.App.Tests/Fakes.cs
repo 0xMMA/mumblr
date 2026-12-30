@@ -25,6 +25,7 @@ public sealed class FakeEditorHost : IEditorHost
                 return;
 
             text = value;
+            CaretOffset = value.Length; // like the real host, whose next take starts at the end
             TextChanged?.Invoke();
         }
     }
@@ -421,5 +422,29 @@ public static class TestDirectories
             File.SetAttributes(file, FileAttributes.Normal);
 
         Directory.Delete(directory, recursive: true);
+    }
+}
+
+public sealed class FakeHerdr : Mumblr.Core.Herdr.IHerdr
+{
+    /// <summary>Not there unless a test says so: most people do not have it.</summary>
+    public bool Installed { get; set; }
+
+    public List<string> Pasted { get; } = [];
+
+    public Mumblr.Core.Herdr.HerdrResult Result { get; set; } = new(true, "Sent to claude in order-service");
+
+    /// <summary>For a machine that takes its time.</summary>
+    public TaskCompletionSource? Gate { get; set; }
+
+    public bool IsInstalled() => Installed;
+
+    public async Task<Mumblr.Core.Herdr.HerdrResult> PasteAsync(string text, CancellationToken cancellationToken = default)
+    {
+        if (Gate is not null)
+            await Gate.Task;
+
+        Pasted.Add(text);
+        return Result;
     }
 }

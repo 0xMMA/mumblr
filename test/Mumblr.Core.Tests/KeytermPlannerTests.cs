@@ -7,19 +7,19 @@ public class KeytermPlannerTests
     [Fact]
     public void Keeps_priority_order_and_truncates_to_the_limit()
     {
-        var terms = Enumerable.Range(1, 60).Select(i => $"term{i}").ToList();
+        var terms = Enumerable.Range(1, 120).Select(i => $"term{i}").ToList();
 
         var planned = KeytermPlanner.Plan(terms, KeytermLimits.Realtime);
 
-        planned.Count.ShouldBe(50);
+        planned.Count.ShouldBe(100);
         planned[0].ShouldBe("term1");
-        planned[^1].ShouldBe("term50");
+        planned[^1].ShouldBe("term100");
     }
 
     [Fact]
     public void Drops_terms_longer_than_the_backend_allows()
     {
-        var terms = new[] { new string('a', 21), "Aspire" };
+        var terms = new[] { new string('a', 51), "Aspire" };
 
         var planned = KeytermPlanner.Plan(terms, KeytermLimits.Realtime);
 
@@ -49,12 +49,16 @@ public class KeytermPlannerTests
     }
 
     [Fact]
-    public void Batch_allows_longer_terms_than_realtime()
+    public void Realtime_takes_no_more_than_a_thousand_characters_in_all()
     {
-        var term = new string('a', 40);
+        // Past that the session is refused, and with it the whole take.
+        var terms = Enumerable.Range(1, 30).Select(i => $"{i:00}{new string('a', 39)}").Append("Aspire").ToList();
 
-        KeytermPlanner.Plan([term], KeytermLimits.Batch).ShouldBe([term]);
-        KeytermPlanner.Plan([term], KeytermLimits.Realtime).ShouldBeEmpty();
+        var planned = KeytermPlanner.Plan(terms, KeytermLimits.Realtime);
+
+        planned.Sum(term => term.Length).ShouldBeLessThanOrEqualTo(1000);
+        planned.ShouldBe([.. terms.Take(24), "Aspire"], "the head of the list, and what still fits after it");
+        KeytermPlanner.Plan(terms, KeytermLimits.Batch).ShouldBe(terms);
     }
 
     [Fact]

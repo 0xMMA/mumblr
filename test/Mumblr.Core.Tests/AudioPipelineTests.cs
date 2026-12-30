@@ -41,6 +41,61 @@ public class PcmDownmixerTests
         total.ShouldBeInRange(15_990, 16_010);
     }
 
+    private static float[] Tone(double hertz, int sampleRate, double seconds) =>
+        [.. Enumerable.Range(0, (int)(sampleRate * seconds)).Select(i => (float)(0.5 * Math.Sin(2 * Math.PI * hertz * i / sampleRate)))];
+
+    private static short[] Samples(byte[] pcm) =>
+        [.. Enumerable.Range(0, pcm.Length / 2).Select(i => BinaryPrimitives.ReadInt16LittleEndian(pcm.AsSpan(i * 2)))];
+
+    /// <summary>How loud it is after the filter has settled, against what went in.</summary>
+    private static double Gain(double hertz, int sampleRate)
+    {
+        var samples = Samples(new PcmDownmixer(sampleRate, 1).Convert(Tone(hertz, sampleRate, 0.5)))[400..];
+        return Math.Sqrt(samples.Average(s => (double)s * s)) / (0.5 / Math.Sqrt(2) * short.MaxValue);
+    }
+
+    [Theory]
+    [InlineData(48_000)]
+    [InlineData(44_100)]
+    [InlineData(96_000)]
+    public void What_16k_cannot_carry_is_filtered_out_instead_of_folding_back_into_the_speech(int sampleRate)
+    {
+        // 10 kHz is in every s. Taking every third sample turned it into a 6 kHz tone just as loud.
+        Gain(10_000, sampleRate).ShouldBeLessThan(0.005);
+        Gain(14_000, sampleRate).ShouldBeLessThan(0.005);
+    }
+
+    [Theory]
+    [InlineData(48_000)]
+    [InlineData(44_100)]
+    [InlineData(8_000)]
+    public void Speech_itself_passes_unchanged(int sampleRate)
+    {
+        foreach (var hertz in new[] { 120, 1_000, 3_000 })
+            Gain(hertz, sampleRate).ShouldBe(1.0, 0.01, $"{hertz} Hz");
+    }
+
+    [Fact]
+    public void The_upper_end_of_speech_is_still_there() => Gain(6_500, 48_000).ShouldBe(1.0, 0.05);
+
+    [Theory]
+    [InlineData(48_000)]
+    [InlineData(44_100)]
+    [InlineData(192_000)]
+    [InlineData(8_000)]
+    public void Where_the_driver_cuts_its_buffers_makes_no_difference(int sampleRate)
+    {
+        var tone = Tone(1_000, sampleRate, 0.3);
+        var whole = new PcmDownmixer(sampleRate, 1).Convert(tone);
+
+        var downmixer = new PcmDownmixer(sampleRate, 1);
+        var pieces = new List<byte>();
+        for (int at = 0, size = 1; at < tone.Length; at += size, size = size * 7 % 499 + 1)
+            pieces.AddRange(downmixer.Convert(tone.AsSpan(at, Math.Min(size, tone.Length - at))));
+
+        pieces.ToArray().ShouldBe(whole);
+    }
+
     [Fact]
     public void Averages_the_channels()
     {

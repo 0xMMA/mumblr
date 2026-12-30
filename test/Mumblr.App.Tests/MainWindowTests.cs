@@ -28,6 +28,7 @@ public sealed class MainWindowTests : IDisposable
     private readonly FakeSttEngineFactory engines = new();
     private readonly FakeClaudeRunner claude = new();
     private readonly FakeUpdateService updates = new();
+    private readonly FakeHerdr herdr = new();
     private readonly ConfigStore configStore;
     private MainWindow? window;
     private MainViewModel? viewModel;
@@ -50,7 +51,8 @@ public sealed class MainWindowTests : IDisposable
         viewModel = new MainViewModel(
             workspace, window, configStore, devices, capture, hotkeys, claude, engines, updates,
             skills: new FakeSkills(),
-            fileWatcherFactory: (_, _, _) => new NoWatcher());
+            fileWatcherFactory: (_, _, _) => new NoWatcher(),
+            herdr: herdr);
         window.DataContext = viewModel;
         window.Show();
         viewModel.Initialize();
@@ -125,6 +127,177 @@ public sealed class MainWindowTests : IDisposable
 
         await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
         window.Title.ShouldNotContain("Recording");
+    }
+
+    // ---------------------------------------------------------------- the footer and the way out
+
+    private static Point Middle(Control control, Visual window) =>
+        control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+
+    private static async Task HoldForAsync(TimeSpan time)
+    {
+        for (var until = DateTime.UtcNow + time; DateTime.UtcNow < until;)
+        {
+            await Task.Delay(10);
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    private static readonly TimeSpan ShortHold = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan LongEnough = TimeSpan.FromMilliseconds(400);
+
+    /// <summary>
+    /// A press that must not become a hold gets an hour for it: on a busy build machine the 700 ms are over
+    /// before the release has been handled.
+    /// </summary>
+    private static Mumblr.App.Views.Controls.HoldButton ClearButton(MainWindow window, TimeSpan holdTime)
+    {
+        var button = window.FindControl<Mumblr.App.Views.Controls.HoldButton>("ClearButton")!;
+        button.HoldTime = holdTime;
+        return button;
+    }
+
+    [AvaloniaFact]
+    public async Task Clear_wants_to_be_held_and_a_click_only_says_so()
+    {
+        var (window, viewModel) = Open();
+        window.Text = "Ein Gedanke.";
+        await PumpAsync();
+        window.UpdateLayout();
+        var button = ClearButton(window, TimeSpan.FromHours(1));
+        var clear = Middle(button, window);
+
+        window.MouseDown(clear, MouseButton.Left);
+        button.Classes.Contains(":holding").ShouldBeTrue();
+        window.MouseUp(clear, MouseButton.Left);
+        button.Classes.Contains(":holding").ShouldBeFalse();
+        await PumpAsync();
+
+        window.Text.ShouldBe("Ein Gedanke.");
+        viewModel.FooterText.ShouldBe("Hold the button to clear the page.");
+
+        button.HoldTime = ShortHold;
+        window.MouseDown(clear, MouseButton.Left);
+        await HoldForAsync(LongEnough);
+        window.Text.ShouldBeEmpty("it does not wait for the release");
+        window.MouseUp(clear, MouseButton.Left);
+        await PumpAsync();
+
+        viewModel.CommandLog.ShouldHaveSingleItem();
+        viewModel.IsEditCardOpen.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task Moving_off_the_button_calls_it_off()
+    {
+        var (window, _) = Open();
+        window.Text = "Ein Gedanke.";
+        await PumpAsync();
+        window.UpdateLayout();
+        var button = ClearButton(window, TimeSpan.FromHours(1));
+        var clear = Middle(button, window);
+
+        window.MouseDown(clear, MouseButton.Left);
+        window.MouseMove(clear + new Point(2, 0), RawInputModifiers.LeftMouseButton);
+        button.Classes.Contains(":holding").ShouldBeTrue();
+        window.MouseMove(clear - new Point(0, 200), RawInputModifiers.LeftMouseButton);
+        button.Classes.Contains(":holding").ShouldBeFalse();
+        window.MouseUp(clear - new Point(0, 200), MouseButton.Left);
+
+        window.Text.ShouldBe("Ein Gedanke.");
+    }
+
+    /// <summary>The whole way, with the undo of the editor in between, which knows nothing of the other one.</summary>
+    [AvaloniaFact]
+    public async Task A_page_that_ctrl_z_brought_back_is_not_there_twice_after_an_undo()
+    {
+        var (window, viewModel) = Open();
+        window.Text = "Ein Gedanke.";
+        await PumpAsync();
+        viewModel.ClearCommand.Execute(null);
+        window.FindControl<TextEditor>("Editor")!.Undo();
+        window.Text.ShouldBe("Ein Gedanke.");
+
+        viewModel.RevertLastCommandCommand.Execute(null);
+
+        window.Text.ShouldBe("Ein Gedanke.");
+    }
+
+    [AvaloniaTheory]
+    [InlineData(PhysicalKey.Enter)]
+    [InlineData(PhysicalKey.Space)]
+    public async Task Clear_can_be_held_with_a_key(PhysicalKey key)
+    {
+        var (window, _) = Open();
+        window.Text = "Ein Gedanke.";
+        await PumpAsync();
+        var button = ClearButton(window, TimeSpan.FromHours(1));
+        button.Focus();
+
+        window.KeyPressQwerty(key, RawInputModifiers.None);
+        window.KeyReleaseQwerty(key, RawInputModifiers.None);
+        await PumpAsync();
+        window.Text.ShouldBe("Ein Gedanke.");
+
+        button.HoldTime = ShortHold;
+        window.KeyPressQwerty(key, RawInputModifiers.None);
+        window.KeyPressQwerty(key, RawInputModifiers.None); // the keyboard repeats while it is down
+        await HoldForAsync(LongEnough);
+        window.Text.ShouldBeEmpty();
+        window.KeyReleaseQwerty(key, RawInputModifiers.None);
+    }
+
+    [AvaloniaFact]
+    public async Task A_recording_that_starts_under_the_finger_is_not_cleared()
+    {
+        var (window, viewModel) = Open();
+        window.Text = "Ein Gedanke.";
+        await PumpAsync();
+        window.UpdateLayout();
+
+        var button = ClearButton(window, TimeSpan.FromMilliseconds(300));
+        window.MouseDown(Middle(button, window), MouseButton.Left);
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        button.Classes.Contains(":holding").ShouldBeFalse();
+        await HoldForAsync(LongEnough);
+
+        window.Text.ShouldBe("Ein Gedanke.");
+    }
+
+    [AvaloniaFact]
+    public void The_pin_keeps_the_window_in_front()
+    {
+        var (window, _) = Open();
+        window.Topmost.ShouldBeFalse();
+        var pin = Middle(window.FindControl<Button>("PinButton")!, window);
+
+        window.MouseDown(pin, MouseButton.Left);
+        window.MouseUp(pin, MouseButton.Left);
+        window.Topmost.ShouldBeTrue();
+
+        window.MouseDown(pin, MouseButton.Left);
+        window.MouseUp(pin, MouseButton.Left);
+        window.Topmost.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task A_click_on_the_file_name_opens_the_file()
+    {
+        var (window, viewModel) = Open();
+        string? opened = null;
+        viewModel.OpenFile = path =>
+        {
+            opened = path;
+            return null;
+        };
+        await PumpAsync();
+        window.UpdateLayout();
+        var name = Middle(window.FindControl<Button>("FileButton")!, window);
+
+        window.MouseDown(name, MouseButton.Left);
+        window.MouseUp(name, MouseButton.Left);
+
+        opened.ShouldBe(viewModel.DocumentPath);
     }
 
     // ---------------------------------------------------------------- the command field

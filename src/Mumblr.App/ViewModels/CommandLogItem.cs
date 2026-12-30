@@ -5,7 +5,8 @@ using Mumblr.Core.Commands;
 namespace Mumblr.App.ViewModels;
 
 /// <summary>
-/// One edit by Claude: the card over the text while it runs, a line in the history afterwards.
+/// One change to the page, by Claude for the most part: the card over the text while it runs, a line in the
+/// history afterwards.
 /// Nothing here ever reaches the content file.
 /// </summary>
 public sealed partial class CommandLogItem : ObservableObject
@@ -29,11 +30,17 @@ public sealed partial class CommandLogItem : ObservableObject
     [ObservableProperty]
     private string engine = string.Empty;
 
+    /// <summary>The buffer this edit started from: what an undo goes back to.</summary>
+    internal string TextBefore { get; set; } = string.Empty;
+
     /// <summary>
     /// The buffer right after this edit. What stands behind it later was dictated since, and an
     /// undo that took those words along with the edit would lose something nobody asked it to.
     /// </summary>
-    internal string? TextAfter { get; set; }
+    internal string TextAfter { get; set; } = string.Empty;
+
+    /// <summary>What an undo of this has to put right besides the text.</summary>
+    internal Action? Undone { get; init; }
 
     public DateTimeOffset StartedAt { get; } = DateTimeOffset.Now;
 
@@ -56,10 +63,6 @@ public sealed partial class CommandLogItem : ObservableObject
     public bool IsBusy => Status is CommandStatus.Recording or CommandStatus.Transcribing or CommandStatus.Running;
 
     public bool IsFailed => Status is CommandStatus.Failed;
-
-
-    /// <summary>There is a change on the page that this edit made.</summary>
-    public bool CanUndo => Status is CommandStatus.Succeeded;
 
     /// <summary>What was dictated after this edit, in case an undo has to put it back by hand.</summary>
     public List<string> SaidSince { get; } = [];
@@ -91,6 +94,5 @@ public sealed partial class CommandLogItem : ObservableObject
         OnPropertyChanged(nameof(IsFailed));
         OnPropertyChanged(nameof(IsListening));
         OnPropertyChanged(nameof(IsWorking));
-        OnPropertyChanged(nameof(CanUndo));
     }
 }

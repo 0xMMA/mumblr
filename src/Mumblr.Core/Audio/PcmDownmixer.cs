@@ -4,18 +4,39 @@ namespace Mumblr.Core.Audio;
 
 /// <summary>
 /// Converts the device's native capture format (interleaved 32 bit float, any sample rate,
-/// any channel count) into 16 kHz mono PCM16. Stateful: the fractional read position and the
-/// last source frame carry across blocks so chunk boundaries do not click.
+/// any channel count) into 16 kHz mono PCM16. Stateful: the filter's history carries across blocks,
+/// so where the driver cuts its buffers cannot be heard.
+///
+/// Going down to 16 kHz needs a low-pass first. Without one everything a microphone hears above
+/// 8 kHz - the hiss of an s, the noise of the room - folds back into the range speech is recognised by.
 /// </summary>
 public sealed class PcmDownmixer
 {
+    /// <summary>Where the filter lets go, as a share of the highest frequency the slower side can carry.</summary>
+    private const double Cutoff = 0.92;
+
+    /// <summary>Zero crossings on each side of the centre: more is a steeper filter and a longer delay.</summary>
+    private const int Lobes = 18;
+
+    /// <summary>Kaiser window, about 60 dB down outside the passband.</summary>
+    private const double Beta = 6.0;
+
     private readonly int sourceSampleRate;
     private readonly int sourceChannels;
-    private readonly double step;
 
-    private double position;
-    private float previousFrame;
-    private bool hasPreviousFrame;
+    /// <summary>
+    /// The filter, once per position an output sample can have between two source frames: one for
+    /// 48 kHz, 160 for 44.1. Null when the device already runs at 16 kHz and nothing is to be done.
+    /// </summary>
+    private readonly float[][]? phases;
+
+    /// <summary>One output sample is this many source frames on, in units of 1/phases.</summary>
+    private readonly int step;
+
+    /// <summary>What is still needed of the blocks before; begins as silence.</summary>
+    private float[] history;
+    private int index;
+    private int phase;
 
     public PcmDownmixer(int sourceSampleRate, int sourceChannels)
     {
@@ -24,10 +45,19 @@ public sealed class PcmDownmixer
 
         this.sourceSampleRate = sourceSampleRate;
         this.sourceChannels = sourceChannels;
-        step = (double)sourceSampleRate / PcmFormat.SampleRate;
+
+        var divisor = (int)System.Numerics.BigInteger.GreatestCommonDivisor(sourceSampleRate, PcmFormat.SampleRate);
+        step = sourceSampleRate / divisor;
+        history = [];
+
+        if (sourceSampleRate != PcmFormat.SampleRate)
+        {
+            phases = Filter(PcmFormat.SampleRate / divisor);
+            history = new float[phases[0].Length - 1];
+        }
     }
 
-    /// <summary>Peak absolute amplitude of the most recent <see cref="Convert"/> call, 0..1.</summary>
+    /// <summary>Root mean square of the most recent <see cref="Convert"/> call, 0..1.</summary>
     public float LastRms { get; private set; }
 
     /// <summary>Converts one block of interleaved float samples. Returns 16 kHz mono PCM16 bytes.</summary>
@@ -40,7 +70,8 @@ public sealed class PcmDownmixer
             return [];
         }
 
-        Span<float> mono = frameCount <= 4096 ? stackalloc float[frameCount] : new float[frameCount];
+        var source = new float[history.Length + frameCount];
+        history.CopyTo(source, 0);
         double sumOfSquares = 0;
 
         for (var frame = 0; frame < frameCount; frame++)
@@ -51,55 +82,97 @@ public sealed class PcmDownmixer
                 sum += interleaved[offset + channel];
 
             var value = sum / sourceChannels;
-            mono[frame] = value;
+            source[history.Length + frame] = value;
             sumOfSquares += value * (double)value;
         }
 
         LastRms = (float)Math.Sqrt(sumOfSquares / frameCount);
 
-        // Resample by walking the source at `step` frames per output sample, interpolating linearly.
-        // `position` is relative to the start of this block and may start negative, which means the
-        // output sample sits between the previous block's last frame and this block's first.
-        var output = new List<byte>(capacity: (int)(frameCount / step + 2) * PcmFormat.BytesPerSample);
+        return phases is null ? ToPcm16(source) : Resample(source, phases);
+    }
+
+    private byte[] Resample(float[] source, float[][] filter)
+    {
+        var length = filter[0].Length;
+        var output = new List<byte>((int)((long)source.Length * filter.Length / step + 1) * PcmFormat.BytesPerSample);
         Span<byte> scratch = stackalloc byte[PcmFormat.BytesPerSample];
 
-        while (position < frameCount)
+        while (index + length <= source.Length)
         {
-            var index = (int)Math.Floor(position);
-            var fraction = position - index;
+            var taps = filter[phase];
+            var sample = 0f;
+            for (var i = 0; i < length; i++)
+                sample += source[index + i] * taps[i];
 
-            float left;
-            if (index < 0)
-                left = hasPreviousFrame ? previousFrame : mono[0];
-            else
-                left = mono[index];
-
-            var rightIndex = index + 1;
-            var right = rightIndex < frameCount ? mono[rightIndex] : left;
-
-            var sample = left + (right - left) * (float)fraction;
             BinaryPrimitives.WriteInt16LittleEndian(scratch, ToPcm16(sample));
-            output.Add(scratch[0]);
-            output.Add(scratch[1]);
+            output.AddRange(scratch);
 
-            position += step;
+            phase += step;
+            index += phase / filter.Length;
+            phase %= filter.Length;
         }
 
-        position -= frameCount;
-        previousFrame = mono[frameCount - 1];
-        hasPreviousFrame = true;
+        // From the first frame the next output sample needs. It can lie past the end of this block when
+        // the device is much faster than 16 kHz; then the start of the next one is skipped.
+        var keep = Math.Min(index, source.Length);
+        history = source[keep..];
+        index -= keep;
 
         return [.. output];
     }
 
-    /// <summary>Converts already-mono float samples, e.g. from a test signal.</summary>
-    public byte[] ConvertMono(ReadOnlySpan<float> mono) => Convert(mono);
-
-    private static short ToPcm16(float sample)
+    /// <summary>A windowed sinc, cut at the slower of the two rates and sampled at every phase.</summary>
+    private float[][] Filter(int count)
     {
-        var scaled = sample * short.MaxValue;
-        return (short)Math.Clamp(scaled, short.MinValue, short.MaxValue);
+        // In cycles per source frame. Upwards there is nothing to fold back, only images to keep out.
+        var cutoff = Cutoff * 0.5 * Math.Min(1.0, (double)PcmFormat.SampleRate / sourceSampleRate);
+        var reach = (int)Math.Ceiling(Lobes / (2 * cutoff));
+
+        var result = new float[count][];
+        for (var p = 0; p < count; p++)
+        {
+            var taps = new double[2 * reach];
+            for (var i = 0; i < taps.Length; i++)
+            {
+                var distance = i - (reach - 1) - (double)p / count;
+                var edge = distance / reach;
+                var window = Math.Abs(edge) >= 1 ? 0 : Bessel(Beta * Math.Sqrt(1 - edge * edge)) / Bessel(Beta);
+                var x = 2 * cutoff * distance;
+                taps[i] = (x == 0 ? 1 : Math.Sin(Math.PI * x) / (Math.PI * x)) * window;
+            }
+
+            // Every phase to the same gain, or a steady tone would carry a ripple at the output rate.
+            var sum = taps.Sum();
+            result[p] = [.. taps.Select(tap => (float)(tap / sum))];
+        }
+
+        return result;
     }
+
+    /// <summary>The modified Bessel function the Kaiser window is made of, order zero.</summary>
+    private static double Bessel(double x)
+    {
+        double sum = 1, term = 1;
+        for (var k = 1; term > sum * 1e-12; k++)
+        {
+            term *= x / (2 * k) * (x / (2 * k));
+            sum += term;
+        }
+
+        return sum;
+    }
+
+    private static byte[] ToPcm16(float[] samples)
+    {
+        var bytes = new byte[samples.Length * PcmFormat.BytesPerSample];
+        for (var i = 0; i < samples.Length; i++)
+            BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(i * PcmFormat.BytesPerSample), ToPcm16(samples[i]));
+
+        return bytes;
+    }
+
+    private static short ToPcm16(float sample) =>
+        (short)Math.Clamp(sample * short.MaxValue, short.MinValue, short.MaxValue);
 
     public int SourceSampleRate => sourceSampleRate;
     public int SourceChannels => sourceChannels;

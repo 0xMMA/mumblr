@@ -8,6 +8,9 @@ public sealed class DictationDocument
 {
     private bool takePending;
 
+    /// <summary>What was said on the pages before this one, for an undo of the clear that ended them.</summary>
+    private readonly Stack<string> clearedPages = new();
+
     private DictationDocument(string markdownPath, string wavPath)
     {
         MarkdownPath = markdownPath;
@@ -28,7 +31,20 @@ public sealed class DictationDocument
     /// </summary>
     public string RawPath { get; }
 
+    /// <summary>What was said since the page was last cleared. The file keeps the rest as well.</summary>
     public string RawText { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// The markdown file as this window last wrote or read it. Anything else in there was put there by
+    /// somebody else.
+    /// </summary>
+    public string Known { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// What a write that failed was trying to leave. A full disk ends one half way through, and the
+    /// beginning of our own text is not somebody else's change.
+    /// </summary>
+    private string? brokenWrite;
 
     public string Directory => Path.GetDirectoryName(MarkdownPath)!;
 
@@ -70,17 +86,18 @@ public sealed class DictationDocument
         if (text.Length == 0)
             return;
 
-        var separator = RawText.Length == 0 ? string.Empty
-            : takePending ? "\n\n"
-            : char.IsWhiteSpace(RawText[^1]) ? string.Empty
-            : " ";
-        var chunk = separator + text;
+        var separator = takePending ? "\n\n"
+            : RawText.Length > 0 && !char.IsWhiteSpace(RawText[^1]) ? " "
+            : string.Empty;
+
+        // A page can be empty while the file is not.
+        var first = RawText.Length == 0 && clearedPages.All(page => page.Length == 0);
 
         SetReadOnly(false);
-        File.AppendAllText(RawPath, chunk);
+        File.AppendAllText(RawPath, first ? text : separator + text);
 
         takePending = false;
-        RawText += chunk;
+        RawText += RawText.Length == 0 ? text : separator + text;
 
         // After the mirror, and best effort: the chunk is already on disk, and failing to put the
         // attribute back is not worth losing a segment over.
@@ -101,9 +118,50 @@ public sealed class DictationDocument
         }
     }
 
+    /// <summary>The page was cleared: what is said from here on is a new original.</summary>
+    public void BeginPage()
+    {
+        clearedPages.Push(RawText);
+        RawText = string.Empty;
+        takePending = true;
+    }
+
+    /// <summary>The clear was undone, so what was said before it and since belong together again.</summary>
+    public void RejoinPage()
+    {
+        if (!clearedPages.TryPop(out var before))
+            return;
+
+        RawText = before.Length == 0 || RawText.Length == 0 ? before + RawText : $"{before}\n\n{RawText}";
+    }
+
     /// <summary>Writes the in-memory buffer to disk. Called on every state change and on copy.</summary>
-    public void Flush(string text) => File.WriteAllText(MarkdownPath, text);
+    public void Flush(string text)
+    {
+        brokenWrite = text;
+        File.WriteAllText(MarkdownPath, text);
+        brokenWrite = null;
+        Known = text;
+    }
 
     /// <summary>Reads the file back into the buffer after <c>claude -p</c> edited it.</summary>
-    public string Read() => File.Exists(MarkdownPath) ? File.ReadAllText(MarkdownPath) : string.Empty;
+    public string Read() => Known = File.Exists(MarkdownPath) ? File.ReadAllText(MarkdownPath) : string.Empty;
+
+    /// <summary>
+    /// What another program made of the file, or null when it is as this window left it. A file that is
+    /// gone is no change: the next write brings it back.
+    /// </summary>
+    public string? ReadOutsideChange()
+    {
+        if (!File.Exists(MarkdownPath))
+            return null;
+
+        var text = File.ReadAllText(MarkdownPath);
+
+        // U+FFFD is a character that was cut in two.
+        return text == Known || brokenWrite?.StartsWith(text.TrimEnd('\uFFFD'), StringComparison.Ordinal) == true ? null : text;
+    }
+
+    /// <summary>That change has been dealt with; the next one is measured against it.</summary>
+    public void Accept(string outsideChange) => Known = outsideChange;
 }

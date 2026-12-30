@@ -9,6 +9,66 @@ public class DictationDocumentTests : IDisposable
     private readonly string directory = Path.Combine(Path.GetTempPath(), $"mumblr-{Guid.NewGuid():N}");
 
     [Fact]
+    public void A_cleared_page_starts_a_new_original_and_the_raw_file_keeps_both()
+    {
+        var document = DictationDocument.Create(directory);
+        document.BeginTake();
+        document.AppendRaw("Erster Gedanke.");
+
+        document.BeginPage();
+        document.RawText.ShouldBeEmpty();
+
+        document.BeginTake();
+        document.AppendRaw("Zweiter.");
+        document.AppendRaw("Geht weiter.");
+        document.RawText.ShouldBe("Zweiter. Geht weiter.");
+        File.ReadAllText(document.RawPath).ShouldBe("Erster Gedanke.\n\nZweiter. Geht weiter.");
+
+        document.RejoinPage();
+        document.RawText.ShouldBe("Erster Gedanke.\n\nZweiter. Geht weiter.");
+
+        // One undo for one clear.
+        document.RejoinPage();
+        document.RawText.ShouldBe("Erster Gedanke.\n\nZweiter. Geht weiter.");
+    }
+
+    [Fact]
+    public void Clearing_a_page_nothing_was_said_on_leaves_no_gap_in_the_raw_file()
+    {
+        var document = DictationDocument.Create(directory);
+
+        document.BeginPage();
+        document.AppendRaw("Gesagt.");
+
+        File.ReadAllText(document.RawPath).ShouldBe("Gesagt.");
+        document.RejoinPage();
+        document.RawText.ShouldBe("Gesagt.");
+    }
+
+    [Fact]
+    public void What_another_program_wrote_is_told_from_what_this_window_did()
+    {
+        var document = DictationDocument.Create(directory);
+        document.ReadOutsideChange().ShouldBeNull();
+
+        document.Flush("Von hier.");
+        document.ReadOutsideChange().ShouldBeNull();
+
+        File.WriteAllText(document.MarkdownPath, "Von dort.");
+        document.ReadOutsideChange().ShouldBe("Von dort.");
+        document.Accept("Von dort.");
+        document.ReadOutsideChange().ShouldBeNull();
+
+        // Claude's edit is read, and with that it is no surprise any more.
+        File.WriteAllText(document.MarkdownPath, "Von Claude.");
+        document.Read().ShouldBe("Von Claude.");
+        document.ReadOutsideChange().ShouldBeNull();
+
+        File.Delete(document.MarkdownPath);
+        document.ReadOutsideChange().ShouldBeNull();
+    }
+
+    [Fact]
     public void Creates_the_markdown_file_immediately()
     {
         var document = DictationDocument.Create(directory, new DateTimeOffset(2026, 9, 4, 12, 0, 0, TimeSpan.Zero));
@@ -109,213 +169,25 @@ public class DictationDocumentTests : IDisposable
         document.Read().ShouldBe("erste Zeile");
     }
 
+    [Fact]
+    public void What_a_write_of_our_own_left_half_done_is_not_somebody_else_s_change()
+    {
+        var document = DictationDocument.Create(directory);
+        document.Flush("Eins.");
+        File.Delete(document.MarkdownPath);
+        Directory.CreateDirectory(document.MarkdownPath);
+        Should.Throw<UnauthorizedAccessException>(() => document.Flush("Eins. Zwei. Drei."));
+        Directory.Delete(document.MarkdownPath);
+
+        File.WriteAllText(document.MarkdownPath, "Eins. Zw\uFFFD");
+        document.ReadOutsideChange().ShouldBeNull();
+        File.WriteAllText(document.MarkdownPath, "Eins. Anders.");
+        document.ReadOutsideChange().ShouldBe("Eins. Anders.");
+
+        document.Flush("Eins. Zwei. Drei.");
+        File.WriteAllText(document.MarkdownPath, "Eins.");
+        document.ReadOutsideChange().ShouldBe("Eins.");
+    }
+
     public void Dispose() => TestDirectories.Delete(directory);
-}
-
-public class SnapshotStoreTests
-{
-    [Fact]
-    public void Reverts_to_the_content_from_before_the_command()
-    {
-        var store = new SnapshotStore();
-        store.Push("vorher", "letzten Satz loeschen");
-
-        store.CanRevert.ShouldBeTrue();
-        store.TryPop(out var snapshot).ShouldBeTrue();
-        snapshot.Content.ShouldBe("vorher");
-        snapshot.Label.ShouldBe("letzten Satz loeschen");
-        store.CanRevert.ShouldBeFalse();
-    }
-
-    [Fact]
-    public void Reverts_commands_in_reverse_order()
-    {
-        var store = new SnapshotStore();
-        store.Push("eins", "a");
-        store.Push("zwei", "b");
-
-        store.TryPop(out var first);
-        store.TryPop(out var second);
-
-        first.Content.ShouldBe("zwei");
-        second.Content.ShouldBe("eins");
-    }
-
-    [Fact]
-    public void Keeps_only_the_most_recent_snapshots()
-    {
-        var store = new SnapshotStore(capacity: 2);
-        store.Push("eins", "a");
-        store.Push("zwei", "b");
-        store.Push("drei", "c");
-
-        store.Count.ShouldBe(2);
-        store.TryPop(out var newest);
-        newest.Content.ShouldBe("drei");
-        store.TryPop(out var older);
-        older.Content.ShouldBe("zwei");
-    }
-
-    [Fact]
-    public void Popping_an_empty_store_is_safe()
-    {
-        new SnapshotStore().TryPop(out _).ShouldBeFalse();
-    }
-}
-
-public class ConfigStoreTests : IDisposable
-{
-    private readonly string path = Path.Combine(Path.GetTempPath(), $"mumblr-{Guid.NewGuid():N}", "config.json");
-
-    [Fact]
-    public void Writes_defaults_on_first_load()
-    {
-        var store = new ConfigStore(path);
-
-        var config = store.Load();
-
-        File.Exists(path).ShouldBeTrue();
-        config.SttMode.ShouldBe(Mumblr.Core.Stt.SttMode.Realtime);
-        config.Claude.Model.ShouldBe("opus");
-        config.Claude.Effort.ShouldBe("high");
-        config.Stt.NoVerbatim.ShouldBeTrue();
-        config.Stt.LanguageCode.ShouldBeNull();
-    }
-
-    [Fact]
-    public void A_first_run_starts_with_the_global_hotkeys_off()
-    {
-        new ConfigStore(path).Load().Hotkeys.Enabled.ShouldBeFalse();
-
-        // Written that way, so the second start does not turn them on behind the user's back.
-        new ConfigStore(path).Load().Hotkeys.Enabled.ShouldBeFalse();
-    }
-
-    [Fact]
-    public void A_config_from_before_the_switch_keeps_its_hotkeys()
-    {
-        // 0.1.x wrote no "enabled" key, and its chords were live. An upgrade must not take them away.
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, """{"hotkeys":{"toggleRecording":"Ctrl+Alt+Space"}}""");
-
-        new ConfigStore(path).Load().Hotkeys.Enabled.ShouldBeTrue();
-    }
-
-    [Fact]
-    public void Round_trips_every_configurable_field()
-    {
-        var store = new ConfigStore(path);
-        var config = store.Load();
-        config.MicrophoneDeviceId = "{0.0.1.00000000}.{abc}";
-        config.SttMode = Mumblr.Core.Stt.SttMode.Batch;
-        config.Keyterms = ["Aspire"];
-        config.Dictionary = new Dictionary<string, string> { ["clod"] = "Claude" };
-        config.Hotkeys.ToggleRecording = "Ctrl+Shift+R";
-        // A first load writes them off, so the round trip flips them on. That off survives a
-        // save is A_first_run_starts_with_the_global_hotkeys_off.
-        config.Hotkeys.Enabled = true;
-        config.Stt.LanguageCode = "en";
-        config.Stt.Languages = ["de", "en", "fr"];
-        config.Claude.Model = "sonnet";
-        config.Claude.HeaderPrompt = "Be terse.";
-        config.Copy.SpeechToTextNote = false;
-        config.Copy.Note = "Spoken, not written.";
-
-        store.Save(config);
-        var reloaded = new ConfigStore(path).Load();
-
-        reloaded.MicrophoneDeviceId.ShouldBe("{0.0.1.00000000}.{abc}");
-        reloaded.SttMode.ShouldBe(Mumblr.Core.Stt.SttMode.Batch);
-        reloaded.Keyterms.ShouldBe(["Aspire"]);
-        reloaded.Dictionary["clod"].ShouldBe("Claude");
-        reloaded.Hotkeys.ToggleRecording.ShouldBe("Ctrl+Shift+R");
-        reloaded.Hotkeys.Enabled.ShouldBeTrue();
-        reloaded.Stt.LanguageCode.ShouldBe("en");
-        reloaded.Stt.Languages.ShouldBe(["de", "en", "fr"]);
-        reloaded.Claude.Model.ShouldBe("sonnet");
-        reloaded.Claude.HeaderPrompt.ShouldBe("Be terse.");
-        reloaded.Copy.SpeechToTextNote.ShouldBeFalse();
-        reloaded.Copy.ResolveNote().ShouldBe("Spoken, not written.");
-    }
-
-    [Fact]
-    public void The_shipped_note_is_not_written_into_the_file()
-    {
-        // A default that lands in every config.json can never be improved again.
-        new ConfigStore(path).Load().Copy.ResolveNote().ShouldBe(CopyConfig.DefaultNote);
-
-        File.ReadAllText(path).ShouldNotContain(CopyConfig.DefaultNote);
-    }
-
-    [Fact]
-    public void A_broken_config_falls_back_to_defaults_instead_of_crashing()
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, "{ this is not json");
-
-        new ConfigStore(path).Load().Claude.Model.ShouldBe("opus");
-    }
-
-    [Fact]
-    public void A_broken_config_does_not_turn_the_hotkeys_back_on()
-    {
-        // The file may well say off; a stray comma must not register a keyboard hook it refused.
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, """{"hotkeys":{"enabled":false},}""");
-
-        new ConfigStore(path).Load().Hotkeys.Enabled.ShouldBeFalse();
-    }
-
-    public void Dispose()
-    {
-        var directory = Path.GetDirectoryName(path)!;
-        if (Directory.Exists(directory))
-            Directory.Delete(directory, recursive: true);
-    }
-}
-
-public class HotkeyDefinitionTests
-{
-    [Fact]
-    public void Parses_modifiers_and_the_key()
-    {
-        var hotkey = HotkeyDefinition.Parse("Ctrl+Alt+Space");
-
-        hotkey.Modifiers.ShouldBe(HotkeyModifiers.Control | HotkeyModifiers.Alt);
-        hotkey.VirtualKey.ShouldBe(0x20);
-        hotkey.Text.ShouldBe("Ctrl+Alt+Space");
-    }
-
-    [Theory]
-    [InlineData("A", 'A')]
-    [InlineData("z", 'Z')]
-    [InlineData("5", '5')]
-    public void Parses_letters_and_digits(string input, char expected)
-    {
-        HotkeyDefinition.Parse(input).VirtualKey.ShouldBe(expected);
-    }
-
-    [Theory]
-    [InlineData("F1", 0x70)]
-    [InlineData("F12", 0x7B)]
-    public void Parses_function_keys(string input, int expected)
-    {
-        HotkeyDefinition.Parse(input).VirtualKey.ShouldBe(expected);
-    }
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("Ctrl")]
-    [InlineData("Ctrl+Nope")]
-    [InlineData("Ctrl+A+B")]
-    public void Rejects_garbage(string input)
-    {
-        HotkeyDefinition.TryParse(input, out _).ShouldBeFalse();
-    }
-
-    [Fact]
-    public void Normalises_the_display_text()
-    {
-        HotkeyDefinition.Parse("alt+ctrl+d").Text.ShouldBe("Ctrl+Alt+D");
-    }
 }

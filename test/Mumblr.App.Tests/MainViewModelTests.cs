@@ -23,6 +23,7 @@ public sealed class MainViewModelTests : IDisposable
     private readonly FakeSttEngineFactory engines = new();
     private readonly FakeClaudeRunner claude = new();
     private readonly FakeUpdateService updates = new();
+    private readonly FakeHerdr herdr = new();
     private readonly FakeAttention attention = new();
     private readonly ConfigStore configStore;
     private readonly MumblrConfig config;
@@ -84,7 +85,8 @@ public sealed class MainViewModelTests : IDisposable
         viewModel = new MainViewModel(
             workspace, editor, configStore, devices, capture, hotkeys, claude, engines, updates, attention,
             skills,
-            fileWatcherFactory: (_, _, _) => new NoWatcher());
+            fileWatcherFactory: (_, _, _) => new NoWatcher(),
+            herdr: herdr);
         viewModel.Initialize();
         return viewModel;
     }
@@ -226,7 +228,7 @@ public sealed class MainViewModelTests : IDisposable
         viewModel.SelectedSttMode = SttMode.Batch;
 
         await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
-        engines.Last!.Options!.ModelId.ShouldBe("scribe_v2");
+        engines.Last!.Options!.ModelId.ShouldBe(SttConfig.DefaultBatchModel);
         engines.Last.TextOnStop = "der ganze Take";
 
         await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
@@ -2161,7 +2163,7 @@ public sealed class MainViewModelTests : IDisposable
         gate.SetResult(new CommandResult(true, "Zweiten Satz entfernt.", "{}", TimeSpan.FromSeconds(4)));
         await PumpAsync();
         viewModel.CurrentEdit.Headline.ShouldBe("Zweiten Satz entfernt.");
-        viewModel.CurrentEdit.CanUndo.ShouldBeTrue();
+        viewModel.CurrentEdit!.IsNextUndo.ShouldBeTrue();
         viewModel.IsEditCardExpiring.ShouldBeTrue();
 
         viewModel.RevertLastCommandCommand.Execute(null);
@@ -2775,6 +2777,542 @@ public sealed class MainViewModelTests : IDisposable
 
         editor.Clipboard.ShouldBeNull();
         viewModel.StatusMessage.ShouldBe("Nothing to copy yet.");
+    }
+
+    // ---------------------------------------------------------------- herdr
+
+    [AvaloniaFact]
+    public async Task The_button_is_there_only_where_herdr_is()
+    {
+        var without = CreateViewModel();
+        await without.HerdrSearch;
+        without.HasHerdr.ShouldBeFalse();
+        without.Shutdown();
+
+        herdr.Installed = true;
+        var with = CreateViewModel();
+        await with.HerdrSearch;
+        with.HasHerdr.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task An_edit_that_got_in_before_the_send_is_said()
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        engines.Last!.Commit("Der Text.");
+        await PumpAsync();
+        var closing = new TaskCompletionSource();
+        engines.Last!.StopGate = closing;
+        claude.AsyncBehaviour = (_, _) => new TaskCompletionSource<CommandResult>().Task;
+
+        var sending = viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        var command = TypeCommandAsync();
+        closing.SetResult();
+        await sending;
+
+        herdr.Pasted.ShouldBeEmpty();
+        viewModel.HerdrButtonText.ShouldBe("To herdr");
+        viewModel.StatusMessage.ShouldBe("Not sent, because an edit started first. Press To herdr again when it is done.");
+        viewModel.CancelEditCommand.Execute(null);
+        await command;
+    }
+
+    [AvaloniaFact]
+    public async Task Nothing_is_sent_after_the_window_was_closed()
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        engines.Last!.Commit("Der Text.");
+        await PumpAsync();
+        var closing = new TaskCompletionSource();
+        engines.Last!.StopGate = closing;
+
+        var sending = viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        // The last words arrive while the closing window waits for them.
+        _ = Task.Delay(50, TestContext.Current.CancellationToken).ContinueWith(_ => closing.SetResult(), TaskScheduler.Default);
+        viewModel.Shutdown();
+        await sending;
+
+        herdr.Pasted.ShouldBeEmpty();
+    }
+
+    [AvaloniaFact]
+    public async Task Herdr_gets_what_copy_would_have_put_on_the_clipboard()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Der Text.";
+
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+
+        herdr.Pasted.ShouldBe([CopyConfig.DefaultNote + "\n\nDer Text."]);
+        editor.Clipboard.ShouldBeNull();
+        viewModel.HerdrButtonText.ShouldBe("Sent");
+        viewModel.FooterText.ShouldBe("Sent to claude in order-service");
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe("Der Text.");
+
+        viewModel.CopiesNote = false;
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        herdr.Pasted[^1].ShouldBe("Der Text.");
+    }
+
+    [AvaloniaFact]
+    public async Task Pressed_during_a_take_it_ends_the_take_and_sends_the_last_words_too()
+    {
+        var viewModel = CreateViewModel();
+        viewModel.CopiesNote = false;
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        engines.Last!.Commit("Der Anfang");
+        await PumpAsync();
+        var closing = new TaskCompletionSource();
+        engines.Last!.StopGate = closing;
+
+        var sending = viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        await PumpAsync();
+        viewModel.HerdrButtonText.ShouldBe("Sending\u2026");
+        herdr.Pasted.ShouldBeEmpty();
+
+        engines.Last!.Commit("und der Schluss.");
+        closing.SetResult();
+        await sending;
+
+        viewModel.IsRecording.ShouldBeFalse();
+        herdr.Pasted.ShouldBe(["Der Anfang und der Schluss."]);
+    }
+
+    [AvaloniaFact]
+    public async Task A_take_that_broke_is_not_sent_with_its_end_missing()
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        engines.Last!.Commit("Der Anfang");
+        engines.Last!.Fail(new IOException("connection lost"));
+        await PumpAsync();
+
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+
+        herdr.Pasted.ShouldBeEmpty();
+        viewModel.IsRecording.ShouldBeFalse();
+        viewModel.IsWarning.ShouldBeTrue();
+        viewModel.StatusMessage.ShouldContain("connection lost");
+    }
+
+    [AvaloniaFact]
+    public async Task What_kept_it_from_arriving_stands_until_the_next_one_does()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Der Text.";
+        herdr.Result = new(false, "herdr is not running.");
+
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        viewModel.IsWarning.ShouldBeTrue();
+        viewModel.StatusMessage.ShouldBe("herdr is not running.");
+        viewModel.HerdrButtonText.ShouldBe("To herdr");
+
+        herdr.Result = new(true, "Sent to claude");
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        viewModel.IsWarning.ShouldBeFalse();
+
+        // Somebody else's warning is not answered by that.
+        editor.Text = "Mehr.";
+        File.Delete(viewModel.DocumentPath);
+        Directory.CreateDirectory(viewModel.DocumentPath);
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        viewModel.IsWarning.ShouldBeTrue();
+        viewModel.StatusMessage.ShouldContain("could not be written");
+        Directory.Delete(viewModel.DocumentPath);
+    }
+
+    [AvaloniaFact]
+    public async Task It_is_sent_once_however_often_it_is_pressed()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Der Text.";
+        herdr.Gate = new();
+
+        var first = viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        viewModel.CanSendToHerdr.ShouldBeFalse();
+        var second = viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        herdr.Gate.SetResult();
+        await Task.WhenAll(first, second);
+
+        herdr.Pasted.Count.ShouldBe(1);
+    }
+
+    // ---------------------------------------------------------------- clear, pin, the file
+
+    [AvaloniaFact]
+    public async Task Clear_empties_the_page_and_one_undo_brings_it_back()
+    {
+        var viewModel = CreateViewModel();
+        viewModel.CanClear.ShouldBeFalse();
+        await DictateAsync(viewModel, "Erster Gedanke.");
+        viewModel.CanClear.ShouldBeTrue();
+
+        viewModel.ClearCommand.Execute(null);
+
+        editor.Text.ShouldBeEmpty();
+        File.ReadAllText(viewModel.DocumentPath).ShouldBeEmpty();
+        viewModel.CanClear.ShouldBeFalse();
+        viewModel.IsEditCardOpen.ShouldBeTrue();
+        viewModel.CurrentEdit!.IsNextUndo.ShouldBeTrue();
+        // A new page has a new original.
+        viewModel.CanRestoreRaw.ShouldBeFalse();
+
+        viewModel.RevertLastCommandCommand.Execute(null);
+
+        editor.Text.ShouldBe("Erster Gedanke.");
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe("Erster Gedanke.");
+        viewModel.CanRestoreRaw.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task What_was_said_after_a_clear_is_a_page_of_its_own_and_survives_its_undo()
+    {
+        var viewModel = CreateViewModel();
+        await DictateAsync(viewModel, "Erster Gedanke.");
+        viewModel.ClearCommand.Execute(null);
+        await DictateAsync(viewModel, "Zweiter.");
+
+        editor.Text.ShouldBe("Zweiter.");
+        editor.Text = "Getippt.";
+        viewModel.RestoreRawCommand.Execute(null);
+        editor.Text.ShouldBe("Zweiter.");
+        viewModel.RevertLastCommandCommand.Execute(null);
+        editor.Text = "Zweiter.";
+
+        viewModel.RevertLastCommandCommand.Execute(null);
+
+        editor.Text.ShouldBe("Erster Gedanke.\n\nZweiter.");
+        viewModel.CanRestoreRaw.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task Nobody_clears_a_page_somebody_is_writing_on()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Text";
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+
+        viewModel.CanClear.ShouldBeFalse();
+        viewModel.ClearCommand.Execute(null);
+
+        editor.Text.ShouldBe("Text");
+    }
+
+    [AvaloniaFact]
+    public void The_pin_is_remembered_but_does_not_reach_into_an_open_window()
+    {
+        var viewModel = CreateViewModel();
+        viewModel.IsPinned.ShouldBeFalse();
+
+        viewModel.TogglePinCommand.Execute(null);
+        viewModel.IsPinned.ShouldBeTrue();
+        new ConfigStore(configStore.ConfigPath).Load().AlwaysOnTop.ShouldBeTrue();
+
+        AnotherWindowWrites(c => c.AlwaysOnTop = false);
+        viewModel.OnConfigFileChanged();
+        viewModel.IsPinned.ShouldBeTrue();
+        viewModel.Shutdown();
+
+        AnotherWindowWrites(c => c.AlwaysOnTop = true);
+        CreateViewModel().IsPinned.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public void The_file_is_opened_as_it_is_on_the_page()
+    {
+        var viewModel = CreateViewModel();
+        string? opened = null;
+        viewModel.OpenFile = path =>
+        {
+            opened = File.ReadAllText(path);
+            return null;
+        };
+        editor.Text = "Noch nicht gespeichert.";
+
+        viewModel.OpenDictationCommand.Execute(null);
+        opened.ShouldBe("Noch nicht gespeichert.");
+
+        viewModel.OpenFile = _ => throw new InvalidOperationException("no application for .md");
+        viewModel.OpenDictationCommand.Execute(null);
+        viewModel.IsWarning.ShouldBeTrue();
+        viewModel.StatusMessage.ShouldContain("no application for .md");
+    }
+
+    [AvaloniaFact]
+    public void An_edit_in_another_program_is_on_the_page_when_the_window_is_back()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Eins. Zwei.";
+        viewModel.OpenFile = _ => null;
+        viewModel.OpenDictationCommand.Execute(null);
+
+        File.WriteAllText(viewModel.DocumentPath, "Eins. Zwei, und drei.");
+        viewModel.WindowActivated(true);
+
+        editor.Text.ShouldBe("Eins. Zwei, und drei.");
+        viewModel.CommandLog.ShouldHaveSingleItem().Headline.ShouldBe("Took the change over from the file.");
+
+        // Coming back again finds nothing new.
+        viewModel.WindowActivated(true);
+        viewModel.CommandLog.Count.ShouldBe(1);
+
+        viewModel.RevertLastCommandCommand.Execute(null);
+        editor.Text.ShouldBe("Eins. Zwei.");
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe("Eins. Zwei.");
+    }
+
+    [AvaloniaFact]
+    public async Task What_was_said_in_the_meantime_and_what_was_changed_over_there_are_both_kept()
+    {
+        // The window never came to the front: the hotkey started this take from the other editor.
+        var viewModel = CreateViewModel();
+        await DictateAsync(viewModel, "Eins. Zwei.");
+        File.WriteAllText(viewModel.DocumentPath, "EINS. Zwei.");
+
+        await DictateAsync(viewModel, "Drei.");
+
+        editor.Text.ShouldBe("EINS. Zwei. Drei.");
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe("EINS. Zwei. Drei.");
+    }
+
+    [AvaloniaFact]
+    public void Where_both_changed_the_same_words_the_page_wins_and_undo_has_the_other()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Das Wort.";
+        viewModel.OpenFile = _ => null;
+        viewModel.OpenDictationCommand.Execute(null);
+
+        editor.Text = "Das hier.";
+        File.WriteAllText(viewModel.DocumentPath, "Das dort.");
+        viewModel.WindowActivated(true);
+
+        editor.Text.ShouldBe("Das hier.");
+        viewModel.RevertLastCommandCommand.Execute(null);
+        editor.Text.ShouldBe("Das dort.");
+    }
+
+    [AvaloniaFact]
+    public async Task What_a_failed_claude_left_in_the_file_is_not_taken_for_somebody_s_edit()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Mein Text.";
+        claude.FileContentAfterRun = "Halb fertig";
+        claude.Behaviour = (_, _) => new CommandResult(false, "It broke.", "", TimeSpan.FromSeconds(1));
+
+        await TypeCommandAsync();
+        viewModel.WindowActivated(true);
+
+        editor.Text.ShouldBe("Mein Text.");
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe("Mein Text.");
+        viewModel.CommandLog.ShouldHaveSingleItem();
+    }
+
+    [AvaloniaFact]
+    public async Task The_card_offers_no_undo_once_something_else_would_be_undone()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Mein Text.";
+        claude.FileContentAfterRun = "Claudes Text.";
+        await TypeCommandAsync();
+        viewModel.CurrentEdit!.IsNextUndo.ShouldBeTrue();
+
+        File.WriteAllText(viewModel.DocumentPath, "Claudes Text. Und meiner.");
+        viewModel.WindowActivated(true);
+        viewModel.CurrentEdit!.IsNextUndo.ShouldBeFalse();
+
+        viewModel.RevertLastCommandCommand.Execute(null);
+        editor.Text.ShouldBe("Claudes Text.");
+        viewModel.CurrentEdit!.IsNextUndo.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task A_change_found_on_the_way_to_claude_stands_below_what_claude_did()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Eins.";
+        viewModel.OpenFile = _ => null;
+        viewModel.OpenDictationCommand.Execute(null);
+        File.WriteAllText(viewModel.DocumentPath, "Eins. Zwei.");
+        claude.FileContentAfterRun = "Eins und zwei.";
+
+        await TypeCommandAsync("zusammenfassen");
+
+        viewModel.CommandLog.Select(item => item.CommandText).ShouldBe(["zusammenfassen", "Changed in another program"]);
+        viewModel.CommandLog[0].IsNextUndo.ShouldBeTrue();
+        viewModel.RevertLastCommandCommand.Execute(null);
+        editor.Text.ShouldBe("Eins. Zwei.");
+        viewModel.CommandLog[1].IsNextUndo.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public void The_same_words_on_both_sides_are_there_once()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Eins.";
+        viewModel.OpenFile = _ => null;
+        viewModel.OpenDictationCommand.Execute(null);
+
+        editor.Text = "Eins. Zwei.";
+        File.WriteAllText(viewModel.DocumentPath, "Eins. Zwei.");
+        viewModel.WindowActivated(true);
+
+        editor.Text.ShouldBe("Eins. Zwei.");
+        viewModel.CommandLog.ShouldBeEmpty();
+    }
+
+    [AvaloniaFact]
+    public async Task Two_changes_that_do_not_fit_together_are_still_on_the_screen_after_copy()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Das Wort.";
+        viewModel.OpenFile = _ => null;
+        viewModel.OpenDictationCommand.Execute(null);
+        editor.Text = "Das hier.";
+        File.WriteAllText(viewModel.DocumentPath, "Das dort.");
+
+        await viewModel.CopyCommand.ExecuteAsync(null);
+
+        viewModel.IsWarning.ShouldBeTrue();
+        viewModel.StatusMessage.ShouldContain("could not be put together");
+        editor.Clipboard.ShouldEndWith("Das hier.");
+    }
+
+    [AvaloniaFact]
+    public async Task What_is_said_next_goes_on_where_it_was_when_the_change_was_elsewhere()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Eins.\n\nZwei.";
+        editor.CaretOffset = 5;
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        engines.Last!.Commit("Noch eins.");
+        await PumpAsync();
+        await viewModel.CopyCommand.ExecuteAsync(null);
+
+        File.WriteAllText(viewModel.DocumentPath, "Vorweg. Eins. Noch eins.\n\nZwei.");
+        viewModel.WindowActivated(true);
+        engines.Last!.Commit("Und noch eins.");
+        await PumpAsync();
+
+        editor.Text.ShouldBe("Vorweg. Eins. Noch eins. Und noch eins.\n\nZwei.");
+    }
+
+    [AvaloniaFact]
+    public async Task Half_an_edit_that_could_not_be_written_over_is_never_taken_for_a_change()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Mein Text.";
+        var aside = viewModel.DocumentPath + ".aside";
+        claude.Behaviour = (_, path) =>
+        {
+            // Nothing can be written there now, on any platform.
+            File.Move(path, aside);
+            Directory.CreateDirectory(path);
+            return new CommandResult(false, "It broke.", "", TimeSpan.FromSeconds(1));
+        };
+        await TypeCommandAsync();
+        viewModel.IsWarning.ShouldBeTrue();
+
+        Directory.Delete(viewModel.DocumentPath);
+        File.Delete(aside);
+        File.WriteAllText(viewModel.DocumentPath, "Halb fertig");
+        viewModel.WindowActivated(true);
+        editor.Text.ShouldBe("Mein Text.");
+
+        await viewModel.CopyCommand.ExecuteAsync(null);
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe("Mein Text.");
+
+        // And from here on a change is a change again.
+        File.WriteAllText(viewModel.DocumentPath, "Mein Text, neu.");
+        viewModel.WindowActivated(true);
+        editor.Text.ShouldBe("Mein Text, neu.");
+    }
+
+    /// <summary>
+    /// Everything that changes the page, in any order. Each step puts in words of its own, so one that is
+    /// there twice was doubled by the way the steps were put together.
+    /// </summary>
+    [AvaloniaTheory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task In_whatever_order_the_page_changes_undo_takes_back_the_row_that_offers_it(int seed)
+    {
+        var random = new Random(seed);
+        var viewModel = CreateViewModel();
+        var word = 0;
+        var steps = new List<string>();
+
+        for (var step = 0; step < 150; step++)
+        {
+            var action = random.Next(9);
+            steps.Add(action.ToString());
+            switch (action)
+            {
+                case 0:
+                    await DictateAsync(viewModel, $"gesagt{++word}.");
+                    break;
+                case 1:
+                    editor.Text = editor.Text.Insert(random.Next(2) * editor.Text.Length, $" getippt{++word}. ");
+                    break;
+                case 2:
+                    var file = File.ReadAllText(viewModel.DocumentPath);
+                    File.WriteAllText(viewModel.DocumentPath, file.Insert(random.Next(2) * file.Length, $" fremd{++word}. "));
+                    break;
+                case 3:
+                    viewModel.WindowActivated(true);
+                    break;
+                case 4:
+                    viewModel.ClearCommand.Execute(null);
+                    break;
+                case 5:
+                    claude.FileContentAfterRun = $"Claude{++word}.";
+                    await TypeCommandAsync($"befehl{word}");
+                    break;
+                case 6:
+                    viewModel.RestoreRawCommand.Execute(null);
+                    break;
+                case 7:
+                    await viewModel.CopyCommand.ExecuteAsync(null);
+                    File.ReadAllText(viewModel.DocumentPath).ShouldBe(editor.Text);
+                    break;
+                default:
+                    var offered = viewModel.CommandLog.SingleOrDefault(item => item.IsNextUndo);
+                    (offered is not null).ShouldBe(viewModel.CanRevert);
+                    viewModel.RevertLastCommandCommand.Execute(null);
+                    offered?.Status.ShouldBe(CommandStatus.Reverted, string.Join(" ", steps));
+                    break;
+            }
+
+            // The original brings back what was said, also beside a copy of it that an edit kept. Those are
+            // not counted.
+            foreach (var once in editor.Text.Split([' ', '\n'], StringSplitOptions.RemoveEmptyEntries).Where(w => !w.StartsWith("gesagt")).GroupBy(w => w))
+                once.Count().ShouldBe(1, $"{once.Key} after {string.Join(" ", steps)}");
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Claude_starts_from_what_was_changed_in_the_other_program()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Alt.";
+        viewModel.OpenFile = _ => null;
+        viewModel.OpenDictationCommand.Execute(null);
+        File.WriteAllText(viewModel.DocumentPath, "Neu.");
+        string? seen = null;
+        claude.Behaviour = (_, path) =>
+        {
+            seen = File.ReadAllText(path);
+            return new CommandResult(true, "Nothing.", "", TimeSpan.FromSeconds(1));
+        };
+
+        await TypeCommandAsync();
+
+        seen.ShouldBe("Neu.");
+        editor.Text.ShouldBe("Neu.");
     }
 
     // ---------------------------------------------------------------- what the window says

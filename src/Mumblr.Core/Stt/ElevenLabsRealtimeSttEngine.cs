@@ -6,7 +6,7 @@ using Mumblr.Core.Text;
 namespace Mumblr.Core.Stt;
 
 /// <summary>
-/// Scribe v2 Realtime over a websocket. Committed segments append to the buffer as you speak,
+/// Scribe over a websocket. Committed segments append to the buffer as you speak,
 /// partials only ever reach the preview line.
 /// </summary>
 public sealed class ElevenLabsRealtimeSttEngine : ISttEngine

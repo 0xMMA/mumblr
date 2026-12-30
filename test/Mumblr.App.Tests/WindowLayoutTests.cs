@@ -49,7 +49,8 @@ public sealed class WindowLayoutTests : IDisposable
             workspace, window, store, devices, new FakeCapture(), new FakeHotkeyService(),
             new FakeClaudeRunner(), new FakeSttEngineFactory(), new FakeUpdateService(),
             skills: new FakeSkills(),
-            fileWatcherFactory: (_, _, _) => new NoWatcher());
+            fileWatcherFactory: (_, _, _) => new NoWatcher(),
+            herdr: new FakeHerdr { Installed = true });
 
         window.DataContext = viewModel;
         if (width is not null)
@@ -57,6 +58,8 @@ public sealed class WindowLayoutTests : IDisposable
 
         window.Show();
         viewModel.Initialize();
+        // Found on another thread; the fullest first row is the one that has to fit.
+        viewModel.HasHerdr = true;
         Settle();
         return window;
     }
@@ -116,9 +119,28 @@ public sealed class WindowLayoutTests : IDisposable
         viewModel.SelectedSttMode = SttMode.Realtime;
         viewModel.UpdateVersion = "10.20.30-beta.11";
         viewModel.CommandLog.Add(new CommandLogItem());
+        window.Text = "Ein Text, der sich l\u00F6schen l\u00E4sst.";
         viewModel.Composer.Text = "ein Befehl, der so lang ist, dass er in dem Feld ganz sicher umbrechen muss und zwar mehr als einmal";
         Settle();
+        Controls(window).Select(c => c.Name).ShouldContain("ClearButton");
         ShouldFit(window);
+    }
+
+    [AvaloniaFact]
+    public void Copy_and_the_note_under_it_end_at_the_same_edge_with_herdr_and_without()
+    {
+        var window = Show();
+        double Right(string name)
+        {
+            var control = window.FindControl<Control>(name)!;
+            return control.TranslatePoint(new Point(control.Bounds.Width, 0), window)!.Value.X;
+        }
+
+        var edge = Right("HerdrButton");
+        viewModel!.HasHerdr = false;
+        Settle();
+
+        Right("CopyButton").ShouldBe(edge);
     }
 
     [AvaloniaFact]

@@ -1,6 +1,8 @@
 using System.Net.WebSockets;
 using System.Text;
+using Mumblr.Core.Config;
 using Mumblr.Core.Stt;
+using Mumblr.Core.Text;
 
 namespace Mumblr.Core.Tests;
 
@@ -50,7 +52,7 @@ public class LiveElevenLabsTests
 
         var options = new SttSessionOptions
         {
-            ModelId = "scribe_v2",
+            ModelId = SttConfig.DefaultBatchModel,
             Keyterms = ["Aspire", "Vertical Slice", "OpenTelemetry"],
         };
 
@@ -71,8 +73,12 @@ public class LiveElevenLabsTests
 
         var options = new SttSessionOptions
         {
-            ModelId = "scribe_v2_realtime",
-            Keyterms = ["Aspire", "Vertical Slice", "OpenTelemetry"],
+            ModelId = SttConfig.DefaultRealtimeModel,
+            // As many as mumblr would ever send: a limit that moved refuses every take of somebody
+            // with a long list, and nobody else notices.
+            Keyterms = KeytermPlanner.Plan(
+                ["Aspire", "Vertical Slice", "OpenTelemetry", .. Enumerable.Range(1, 200).Select(i => $"Term{i:0000}")],
+                KeytermLimits.Realtime),
             LanguageCode = "de",
             SecondaryLanguages = ["en", "fr"],
         };

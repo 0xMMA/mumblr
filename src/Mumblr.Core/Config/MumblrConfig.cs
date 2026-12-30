@@ -25,6 +25,12 @@ public sealed class MumblrConfig
 
     public UpdateConfig Updates { get; set; } = new();
 
+    /// <summary>
+    /// The pin in the window: whether mumblr stays in front of other windows. Read when a window opens
+    /// and not followed afterwards, or pinning one of several would pin them all.
+    /// </summary>
+    public bool AlwaysOnTop { get; set; }
+
     /// <summary>Keyterms in priority order; the head of the list survives truncation for realtime.</summary>
     public List<string> Keyterms { get; set; } = new()
     {
@@ -57,10 +63,10 @@ public sealed class CopyConfig
 {
     /// <summary>
     /// What Copy puts in front of the text. Whoever reads the paste - an agent, nearly always -
-    /// cannot see that it was spoken, and takes a misheard word for a decision.
+    /// cannot see that it was spoken, and takes a misheard word for a decision. Naming the source is
+    /// enough, a model draws the conclusion itself; this is paid for with every paste.
     /// </summary>
-    public const string DefaultNote =
-        "Dictated and transcribed by speech-to-text: words may be misheard, so read it for what was meant.";
+    public const string DefaultNote = "Input from STT:";
 
     /// <summary>The switch under the Copy button.</summary>
     public bool SpeechToTextNote { get; set; } = true;
@@ -87,8 +93,34 @@ public sealed class UpdateConfig
 
 public sealed class SttConfig
 {
-    public string BatchModelId { get; set; } = "scribe_v2";
-    public string RealtimeModelId { get; set; } = "scribe_v2_realtime";
+    public const string DefaultBatchModel = "scribe_v3";
+    public const string DefaultRealtimeModel = "scribe_v3_live";
+
+    /// <summary>
+    /// The user's own choice of model. Left out of the file while unset, like <see cref="CopyConfig.Note"/>:
+    /// whoever has not picked one follows the shipped model, and whoever has keeps theirs.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BatchModel { get; set; }
+
+    /// <inheritdoc cref="BatchModel"/>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RealtimeModel { get; set; }
+
+    /// <summary>
+    /// The keys up to 0.4.0-beta.1, which wrote the default of the day into every file. Only read, by
+    /// <see cref="ConfigMigration"/>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BatchModelId { get; set; }
+
+    /// <inheritdoc cref="BatchModelId"/>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RealtimeModelId { get; set; }
+
+    public string ResolveBatchModel() => string.IsNullOrWhiteSpace(BatchModel) ? DefaultBatchModel : BatchModel.Trim();
+
+    public string ResolveRealtimeModel() => string.IsNullOrWhiteSpace(RealtimeModel) ? DefaultRealtimeModel : RealtimeModel.Trim();
 
     /// <summary>Drops filler words and false starts inside the model.</summary>
     public bool NoVerbatim { get; set; } = true;

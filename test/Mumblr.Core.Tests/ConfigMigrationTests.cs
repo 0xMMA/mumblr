@@ -110,6 +110,31 @@ public sealed class ConfigMigrationTests : IDisposable
     }
 
     [Fact]
+    public void A_model_that_was_only_the_shipped_default_makes_way_for_the_current_one()
+    {
+        var config = Load("""{"stt":{"batchModelId":"scribe_v2","realtimeModelId":"scribe_v2_realtime","languageCode":"de"}}""");
+
+        config.Stt.ResolveBatchModel().ShouldBe(SttConfig.DefaultBatchModel);
+        config.Stt.ResolveRealtimeModel().ShouldBe(SttConfig.DefaultRealtimeModel);
+        config.Stt.LanguageCode.ShouldBe("de");
+
+        // Gone from the file, so the default after this one needs no migration.
+        File.ReadAllText(path).ShouldNotContain("odelId");
+    }
+
+    [Fact]
+    public void A_model_somebody_typed_in_is_kept()
+    {
+        var config = Load("""{"stt":{"batchModelId":"scribe_v1","realtimeModelId":"scribe_v2_realtime"}}""");
+
+        config.Stt.ResolveBatchModel().ShouldBe("scribe_v1");
+        config.Stt.ResolveRealtimeModel().ShouldBe(SttConfig.DefaultRealtimeModel);
+
+        // And the way back to the older one stays open.
+        Load("""{"stt":{"realtimeModel":"scribe_v2_realtime"}}""").Stt.ResolveRealtimeModel().ShouldBe("scribe_v2_realtime");
+    }
+
+    [Fact]
     public void A_key_this_build_does_not_know_survives_a_save()
     {
         // The commands of an older config, a key a newer build wrote, a typo the user is about to

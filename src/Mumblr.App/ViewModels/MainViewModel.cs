@@ -21,6 +21,7 @@ using Mumblr.Core.Audio;
 using Mumblr.Core.Commands;
 using Mumblr.Core.Config;
 using Mumblr.Core.Documents;
+using Mumblr.Core.Herdr;
 using Mumblr.Core.Hotkeys;
 using Mumblr.Core.Skills;
 using Mumblr.Core.State;
@@ -41,7 +42,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>What a "/" in the command field can name.</summary>
     private readonly ISkillCatalog skills;
     private readonly SessionStateMachine machine = new();
-    private readonly SnapshotStore snapshots = new();
+
+    /// <summary>
+    /// The edits still standing, the newest on top. The entries of the history themselves, so that what a row
+    /// offers to undo and what an undo takes back cannot be two things.
+    /// </summary>
+    private readonly Stack<CommandLogItem> standing = new();
     private readonly HttpClient http = new() { Timeout = TimeSpan.FromMinutes(5) };
     private readonly IAudioDeviceEnumerator deviceEnumerator;
     private readonly IAudioCapture capture;
@@ -50,6 +56,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly IClaudeCommandRunner claudeRunner;
     private readonly ISttEngineFactory engineFactory;
     private readonly IUpdateService updates;
+    private readonly IHerdr herdr;
     private readonly ConcurrentQueue<string> pendingSegments = new();
     private readonly object wavGate = new();
     private readonly object clipGate = new();
@@ -134,11 +141,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private CommandLogItem? spokenCommand;
 
     /// <summary>
+    /// Claude has been at the file, and nothing has been read from it or written to it since. What is in it
+    /// may be half an edit, and is not another program's change.
+    /// </summary>
+    private bool claudeHasFile;
+
+    /// <summary>
     /// A key-up during the pause window - stopping a realtime backend waits up to five seconds -
     /// arrives before there is anything to end. Latched here so the release is not simply lost,
     /// which would leave the session stuck in Commanding with the microphone still running.
     /// </summary>
     private bool commandReleasedEarly;
+
+    /// <summary>The window is gone. What was waiting for the end of a take must not go on after it.</summary>
+    private bool isClosing;
     private bool capturingCommandClip;
     private int insertOffset;
     private bool suppressConfigSave = true;
@@ -149,6 +165,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly Countdown editCardExpiry;
     private readonly Countdown messageExpiry;
     private readonly Countdown copiedExpiry;
+    private readonly Countdown sentExpiry;
 
     /// <summary>Ticks only while something is being timed: a take, or an edit.</summary>
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -172,8 +189,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IUpdateService? updates = null,
         IAttentionService? attention = null,
         ISkillCatalog? skills = null,
-        Func<string, string, Action, IDisposable>? fileWatcherFactory = null)
+        Func<string, string, Action, IDisposable>? fileWatcherFactory = null,
+        IHerdr? herdr = null)
     {
+        this.herdr = herdr ?? HerdrClient.Default();
         this.skills = skills ?? SkillCatalog.Default();
         this.fileWatcherFactory = fileWatcherFactory
             ?? ((directory, filter, changed) => new FileChangeWatcher(directory, filter, changed));
@@ -196,6 +215,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         editCardExpiry = new Countdown(EditCardLifetime, CloseEditCard);
         messageExpiry = new Countdown(TimeSpan.FromSeconds(5), () => MessageIsFresh = false);
         copiedExpiry = new Countdown(TimeSpan.FromSeconds(1.6), () => JustCopied = false);
+        sentExpiry = new Countdown(TimeSpan.FromSeconds(1.6), () => JustSent = false);
         clock.Tick += (_, _) => Tick();
 
         var loaded = configStore.LoadDetailed();
@@ -206,6 +226,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         this.engineFactory = engineFactory ?? new ElevenLabsSttEngineFactory(http);
         selectedSttMode = config.SttMode;
         hotkeysEnabled = config.Hotkeys.Enabled;
+        isPinned = config.AlwaysOnTop;
         RefreshLanguages();
 
         this.capture.DataAvailable += OnAudioCaptured;
@@ -296,6 +317,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool justCopied;
 
+    /// <summary>In front of all other windows, so it can float over the terminal it is feeding.</summary>
+    [ObservableProperty]
+    private bool isPinned;
+
+    /// <summary>herdr is on this computer. Without it the window says nothing about it.</summary>
+    [ObservableProperty]
+    private bool hasHerdr;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HerdrButtonText), nameof(CanSendToHerdr))]
+    private bool isSending;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HerdrButtonText))]
+    private bool justSent;
+
     /// <summary>What the taskbar button and Alt+Tab show. Recording has to be visible from other windows.</summary>
     [ObservableProperty]
     private string windowTitle = "mumblr";
@@ -341,6 +378,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public string MicrophoneTooltip =>
         $"{SelectedDevice?.Name ?? "No microphone picked"}\nmumblr records from this one only and never follows the Windows default.";
 
+    /// <summary>Names the microphone, because its picker is not there while it matters most.</summary>
+    public string TraceTooltip =>
+        $"What the microphone hears: {SelectedDevice?.Name ?? "none"}\nFlat while you talk means it is the wrong one.";
+
     /// <summary>A take is running and the microphone is open.</summary>
     public bool IsListening => IsRecording && !stopRequested;
 
@@ -369,8 +410,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsCommandActive));
         OnPropertyChanged(nameof(CommandButtonText));
         OnPropertyChanged(nameof(ComposerHint));
+        RefreshTextActions();
+    }
+
+    /// <summary>What can be done with the text as it is, and by whom it is being written.</summary>
+    private void RefreshTextActions()
+    {
         OnPropertyChanged(nameof(CanCopy));
         OnPropertyChanged(nameof(IsCopyNext));
+        OnPropertyChanged(nameof(CanSendToHerdr));
+        OnPropertyChanged(nameof(CanClear));
     }
 
     private void OnCurrentEditPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -396,6 +445,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _ => !HasUpdate ? $"Check for updates (v{Version})"
             : updates.IsWayBack ? $"Go back to {UpdateVersion}"
             : $"Update to {UpdateVersion}",
+    };
+
+    /// <summary>The same in the footer, where it shares a line with everything else. The tooltip has the number.</summary>
+    public string UpdateButtonText => UpdateActivity switch
+    {
+        UpdateActivity.Downloading => $"Update {UpdateProgress}%",
+        UpdateActivity.Installing => VersionButtonText,
+        _ => updates.IsWayBack ? $"Back to {UpdateVersion}" : "Update",
     };
 
     /// <summary>For the menu, worded like the switch for the hotkeys: what a click does.</summary>
@@ -433,7 +490,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ? StatusMessage
         : Path.GetFileName(DocumentPath);
 
-    public string FooterTooltip => $"{DocumentPath}\n{CharacterCount:N0} characters. Saved whenever you stop, copy or run a command.";
+    public string FooterTooltip =>
+        (FooterText == StatusMessage ? $"{StatusMessage}\n" : string.Empty)
+        + $"Open {DocumentPath}\n{CharacterCount:N0} characters. Saved whenever you stop, copy or run a command.";
 
     /// <summary>What an empty page says. An empty page during a take is the one that needs explaining.</summary>
     public string PageHint => CharacterCount > 0 || HasPreview || IsCommanding
@@ -447,7 +506,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>How long this take has been running. A recording is billed by the minute.</summary>
     public string RecordingTime => $"{(int)take.Elapsed.TotalMinutes}:{take.Elapsed.Seconds:00}";
 
-    public bool CanRevert => snapshots.CanRevert && machine.State != SessionState.Commanding;
+    public bool CanRevert => standing.Count > 0 && machine.State != SessionState.Commanding;
 
     /// <summary>
     /// Something was said, nobody is writing, and the buffer is no longer what was said. Compared
@@ -579,6 +638,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         (CopiesNote ? "Copy the whole text, with the dictation note in front." : "Copy the whole text.")
         + Chord(config.Hotkeys.Copy);
 
+    public string HerdrButtonText => IsSending ? "Sending\u2026" : JustSent ? "Sent" : "To herdr";
+
+    /// <summary>During a take as well: it is how one ends that was meant for the terminal from the start.</summary>
+    public bool CanSendToHerdr => (IsRecording || CharacterCount > 0) && !IsCommandActive && !IsCommanding && !IsSending;
+
+    public string HerdrButtonTooltip =>
+        (IsRecording ? "Stop, and put the whole text" : "Put the whole text")
+        + " into the pane you are looking at in herdr"
+        + (CopiesNote ? ", with the dictation note in front" : string.Empty)
+        + ". It stays in the input there until you press Enter.";
+
+    public string PinTooltip => IsPinned ? "In front of other windows. Click to let them cover it." : "Keep this window in front of all others";
+
+    /// <summary>There is a page to clear, and nobody is writing on it.</summary>
+    public bool CanClear => CharacterCount > 0 && machine.State == SessionState.Idle && activeCommand is null;
+
     /// <summary>Whether Copy tells the reader that this was spoken. The switch under the Copy button.</summary>
     public bool CopiesNote
     {
@@ -591,10 +666,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SaveSetting(c => c.Copy.SpeechToTextNote = value);
             OnPropertyChanged();
             OnPropertyChanged(nameof(CopyButtonTooltip));
+            OnPropertyChanged(nameof(HerdrButtonTooltip));
         }
     }
 
-    public string CopyNoteTooltip => $"Copy puts this line in front of the text:\n\u201C{config.Copy.ResolveNote()}\u201D\nYour own wording goes into copy.note in the settings file.";
+    public string CopyNoteTooltip => $"This line goes in front of the text when it leaves the window:\n\u201C{config.Copy.ResolveNote()}\u201D\nYour own wording goes into copy.note in the settings file.";
 
     /// <summary>Names the chord only while it is actually registered, so the tip never lies.</summary>
     private string Chord(string chord, string verb = "") =>
@@ -636,7 +712,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             () => Dispatcher.UIThread.Post(OnConfigFileChanged));
 
         _ = CheckForUpdatesAsync();
+        HerdrSearch = LookForHerdrAsync();
     }
+
+    /// <summary>For the tests, which have to know that the answer is in.</summary>
+    internal Task HerdrSearch { get; private set; } = Task.CompletedTask;
+
+    private async Task LookForHerdrAsync() => HasHerdr = await Task.Run(herdr.IsInstalled);
 
     /// <summary>
     /// The shared config.json changed on disk - another window picked a microphone, or the file was
@@ -766,6 +848,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void RefreshVersionButton()
     {
         OnPropertyChanged(nameof(VersionButtonText));
+        OnPropertyChanged(nameof(UpdateButtonText));
         OnPropertyChanged(nameof(VersionButtonTooltip));
         OnPropertyChanged(nameof(ShowsUpdate));
     }
@@ -1235,8 +1318,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(FooterTooltip));
         OnPropertyChanged(nameof(CanRestoreRaw));
         OnPropertyChanged(nameof(ShowsHistory));
-        OnPropertyChanged(nameof(CanCopy));
-        OnPropertyChanged(nameof(IsCopyNext));
+        RefreshTextActions();
     }
 
     /// <summary>
@@ -1270,9 +1352,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             editor.Insert(offset, chunk);
             insertOffset = offset + chunk.Length;
 
-            foreach (var item in CommandLog)
-                if (item.CanUndo)
-                    item.SaidSince.Add(text);
+            foreach (var item in standing)
+                item.SaidSince.Add(text);
 
             // After the buffer, never before it: a raw file that cannot be written must not cost
             // the dictation a segment, and a throw here would drop every later one in the queue.
@@ -1537,6 +1618,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        claudeHasFile = true;
         try
         {
             result = await claudeRunner.RunAsync(instruction, document.MarkdownPath, cancellation);
@@ -1569,6 +1651,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // editor was locked throughout, so what it holds is what the edit started from.
             var before = editor.Text;
             var reloaded = document.Read();
+            claudeHasFile = false;
             entry.Response = result.Summary;
 
             // A run that asked a question, or decided there was nothing to do, still returns
@@ -1584,9 +1667,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 // A recording that was paused for this goes on where the text now ends. One whose text
                 // did not change goes on where it was.
                 insertOffset = reloaded.Length;
-                entry.TextAfter = reloaded;
                 entry.Status = CommandStatus.Succeeded;
-                snapshots.Push(before, commandText);
+                Stand(entry, before, reloaded);
                 UpdateCounters();
             }
         }
@@ -1619,8 +1701,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Composer.PutBack(entry.CommandText);
         }
 
-        ReleaseCommand();
+        // Before the release: what a Claude that failed half way through left is not another program's change.
         TryFlush();
+        ReleaseCommand();
 
         // The history shows the same line.
         if (IsHistoryOpen)
@@ -1644,11 +1727,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         entry.Status = CommandStatus.Cancelled;
         Composer.PutBack(entry.CommandText);
 
+        // A claude that was stopped may have been half way through the file. The window shows what the
+        // user has, so that is what the file has to say. Before the release, which would make it look like
+        // the change of another program.
+        TryFlush();
         ReleaseCommand();
         CloseEditCard();
-        // A claude that was stopped may have been half way through the file. The window shows what the
-        // user has, so that is what the file has to say.
-        TryFlush();
 
         await FinishCommandAsync();
     }
@@ -1813,10 +1897,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     partial void OnIsHistoryOpenChanged(bool value) => OnPropertyChanged(nameof(ShowsHistory));
 
-    /// <summary>Undo takes the newest edit still standing; its row is the one that offers it.</summary>
+    /// <summary>The page went from one text to the other, and an undo can take it back.</summary>
+    private void Stand(CommandLogItem entry, string before, string after)
+    {
+        entry.TextBefore = before;
+        entry.TextAfter = after;
+        standing.Push(entry);
+    }
+
+    /// <summary>Undo takes the newest edit still standing; its row is the one that offers it, and its card.</summary>
     private void RefreshUndo()
     {
-        var next = CanRevert ? CommandLog.FirstOrDefault(item => item.CanUndo) : null;
+        var next = CanRevert ? standing.Peek() : null;
         foreach (var item in CommandLog)
             item.IsNextUndo = ReferenceEquals(item, next);
 
@@ -1868,6 +1960,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         windowIsActive = active;
 
+        // Back from the editor the file was opened in.
+        if (active)
+            TryTakeOutsideChange();
+
         // Once running it runs on: leaving after having seen it is an answer too.
         if (active && !IsEditCardExpiring)
             ExpireEditCard();
@@ -1910,21 +2006,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (document is null || IsBusy || !CanRestoreRaw)
             return;
 
-        const string label = "Back to the original dictation";
-        snapshots.Push(editor.Text, label);
+        TryTakeOutsideChange();
 
         var raw = document.RawText;
+        var entry = new CommandLogItem
+        {
+            CommandText = "Back to the original dictation",
+            Status = CommandStatus.Succeeded,
+            Response = "The text is what you said again, before any edit.",
+        };
+        Stand(entry, editor.Text, raw);
+        CommandLog.Insert(0, entry);
+
         editor.Text = raw;
         insertOffset = raw.Length;
         TryFlush();
-
-        CommandLog.Insert(0, new CommandLogItem
-        {
-            CommandText = label,
-            Status = CommandStatus.Succeeded,
-            Response = "The text is what you said again, before any edit.",
-            TextAfter = raw,
-        });
 
         IsHistoryOpen = false;
         RefreshUndo();
@@ -1939,26 +2035,34 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (document is null || activeCommand is not null)
             return;
 
-        if (!snapshots.TryPop(out var snapshot))
+        if (!standing.TryPop(out var entry))
         {
             Inform("Nothing to undo.");
             return;
         }
 
-        var entry = CommandLog.FirstOrDefault(item => item.CommandText == snapshot.Label && item.Status == CommandStatus.Succeeded);
+        var before = entry.TextBefore;
+        string? restored;
+        if (entry.TextAfter.Length > 0 || editor.Text.Length == 0)
+            restored = EditUndo.Apply(before, entry.TextAfter, editor.Text);
+        // The page was cleared, and Ctrl+Z has brought the text back already.
+        else if (editor.Text.StartsWith(before.TrimEnd(), StringComparison.Ordinal))
+            restored = editor.Text;
+        // Cleared and written on again: two texts, not one with a gap closed.
+        else
+            restored = $"{before.TrimEnd()}\n\n{editor.Text}";
 
-        var restored = entry?.TextAfter is { } after ? EditUndo.Apply(snapshot.Content, after, editor.Text) : snapshot.Content;
         var note = string.Empty;
 
         // Spoken or typed into the middle of what the edit wrote. What was typed there was about the
         // edit and goes with it. What was said was not, and has no other place left than the end.
-        if (restored is null && editor.Text != snapshot.Content)
+        if (restored is null && editor.Text != before)
             note = ". What you typed since went with it; Ctrl+Z brings it back.";
 
         if (restored is null)
         {
-            restored = snapshot.Content;
-            foreach (var said in entry!.SaidSince)
+            restored = before;
+            foreach (var said in entry.SaidSince)
                 restored += (restored.Length > 0 && !char.IsWhiteSpace(restored[^1]) ? " " : string.Empty) + said;
 
             if (entry.SaidSince.Count > 0)
@@ -1967,17 +2071,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         editor.Text = restored;
         insertOffset = restored.Length;
+        entry.Undone?.Invoke();
+        entry.Status = CommandStatus.Reverted;
         TryFlush();
-
-        if (entry is not null)
-            entry.Status = CommandStatus.Reverted;
 
         CloseEditCard();
         IsHistoryOpen = false;
         RefreshUndo();
         OnPropertyChanged(nameof(CanRestoreRaw));
         if (!IsWarning)
-            Inform($"Undone: {snapshot.Label}{note}");
+            Inform($"Undone: {entry.CommandText}{note}");
     }
 
     // ---------------------------------------------------------------- output
@@ -2002,8 +2105,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var text = CopiesNote ? $"{config.Copy.ResolveNote()}\n\n{editor.Text}" : editor.Text;
-        if (!await editor.CopyToClipboardAsync(text))
+        if (!await editor.CopyToClipboardAsync(OutgoingText))
         {
             Warn("Another program is holding the clipboard. Try Copy again.");
             return;
@@ -2017,8 +2119,217 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     partial void OnJustCopiedChanged(bool value) => OnPropertyChanged(nameof(CopyButtonText));
 
-    /// <summary>Writes the in-memory buffer to the file. Called on every state change and on copy.</summary>
-    private void Flush() => document?.Flush(editor.Text);
+    /// <summary>The text on its way to a reader who did not hear it.</summary>
+    private string OutgoingText => CopiesNote ? $"{config.Copy.ResolveNote()}\n\n{editor.Text}" : editor.Text;
+
+    /// <summary>Copy, switch window, paste - in one press, for whoever works in herdr.</summary>
+    [RelayCommand]
+    private async Task SendToHerdrAsync()
+    {
+        if (!CanSendToHerdr)
+            return;
+
+        IsSending = true;
+        HerdrResult result;
+        try
+        {
+            if (IsRecording)
+            {
+                await StopRecordingAsync();
+
+                // The last words are missing, which is being said, or the window was closed meanwhile.
+                if (recordingFailure is not null || isClosing)
+                    return;
+
+                if (machine.State != SessionState.Idle || IsCommandActive)
+                {
+                    WarnAboutHerdr("Not sent, because an edit started first. Press To herdr again when it is done.");
+                    return;
+                }
+            }
+
+            TryFlush();
+            if (string.IsNullOrWhiteSpace(editor.Text))
+            {
+                if (!IsWarning)
+                    Inform("Nothing to send yet.");
+                return;
+            }
+
+            result = await herdr.PasteAsync(OutgoingText);
+        }
+        finally
+        {
+            IsSending = false;
+        }
+
+        if (!result.Success)
+        {
+            WarnAboutHerdr(result.Message);
+            return;
+        }
+
+        JustSent = true;
+        sentExpiry.Restart();
+        if (warningIsAboutHerdr)
+            IsWarning = false;
+        if (!IsWarning)
+            Inform(result.Message);
+    }
+
+    /// <summary>Remembered for the next start, and only for that: another open window keeps its place.</summary>
+    [RelayCommand]
+    private void TogglePin()
+    {
+        IsPinned = !IsPinned;
+        SaveSetting(c => c.AlwaysOnTop = IsPinned);
+    }
+
+    partial void OnIsPinnedChanged(bool value) => OnPropertyChanged(nameof(PinTooltip));
+
+    /// <summary>
+    /// An empty page for the next thought. A step like any edit: it stands in the history and can be
+    /// undone, and what was said is in the raw file either way.
+    /// </summary>
+    [RelayCommand]
+    private void Clear()
+    {
+        if (document is null || !CanClear)
+            return;
+
+        TryTakeOutsideChange();
+
+        var entry = new CommandLogItem
+        {
+            CommandText = "Clear",
+            Status = CommandStatus.Succeeded,
+            Response = "Cleared the page.",
+            Undone = document.RejoinPage,
+        };
+        Stand(entry, editor.Text, string.Empty);
+        CommandLog.Insert(0, entry);
+
+        editor.Text = string.Empty;
+        insertOffset = 0;
+        document.BeginPage();
+        TryFlush();
+
+        CurrentEdit = entry;
+        IsHistoryOpen = false;
+        IsEditCardOpen = true;
+        RefreshUndo();
+        ExpireEditCard();
+        UpdateCounters();
+    }
+
+    /// <summary>Let go too early, which is what it is there for. Says how it works.</summary>
+    [RelayCommand]
+    private void ExplainClear()
+    {
+        if (!IsWarning)
+            Inform("Hold the button to clear the page.");
+    }
+
+    /// <summary>A seam: the tests must not start an editor.</summary>
+    internal Func<string, IDisposable?> OpenFile { get; set; } =
+        path => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+
+    /// <summary>Opens the file in whatever this computer opens markdown with.</summary>
+    [RelayCommand]
+    private void OpenDictation()
+    {
+        if (document is null)
+            return;
+
+        // The file is Claude's while it works, and half of what is in it then.
+        if (machine.State != SessionState.Commanding)
+            TryFlush();
+
+        try
+        {
+            using var _ = OpenFile(document.MarkdownPath);
+        }
+        catch (Exception ex)
+        {
+            Warn($"The file could not be opened: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// The file was changed in another program. What was changed there and what was written here since
+    /// are put together; where they collide the window keeps its own, and undo has the other. Without
+    /// this the next save would write over it without a word. Throws when the file cannot be read, which has
+    /// to keep the caller from writing it.
+    /// </summary>
+    private void TakeOutsideChange()
+    {
+        if (claudeHasFile || document?.ReadOutsideChange() is not { } theirs)
+            return;
+
+        var mine = editor.Text;
+        var both = theirs == mine ? mine : EditUndo.Apply(theirs, document.Known, mine);
+        document.Accept(theirs);
+
+        // Typed over there and here alike.
+        if (theirs == mine)
+            return;
+
+        var text = both ?? mine;
+        var entry = new CommandLogItem
+        {
+            CommandText = "Changed in another program",
+            Status = CommandStatus.Succeeded,
+            Response = both is null
+                ? "Kept the text here, because the two could not be put together. Undo takes the one from the file."
+                : "Took the change over from the file.",
+        };
+        Stand(entry, both is null ? theirs : mine, text);
+
+        // Under a command that has only been given yet: what it does comes after this.
+        CommandLog.Insert(activeCommand is null ? 0 : CommandLog.IndexOf(activeCommand) + 1, entry);
+
+        if (text != mine)
+        {
+            insertOffset = EditUndo.Follow(insertOffset, mine, text);
+            editor.Text = text;
+        }
+
+        RefreshUndo();
+        if (IsWarning)
+            return;
+
+        // The first asks for a decision and must outlast the "Copied" that may follow at once.
+        if (both is null)
+            Warn("The file was changed in another program too, and the two could not be put together. The text here stayed; undo in Edits takes the other one.");
+        else
+            Inform("The file was changed in another program. See Edits.");
+    }
+
+    /// <summary>For the moments that do not write: a file that is being saved over there is read the next time.</summary>
+    private void TryTakeOutsideChange()
+    {
+        try
+        {
+            TakeOutsideChange();
+        }
+        catch (Exception)
+        {
+            // Nothing is lost by waiting, and nothing is written before it has been read.
+        }
+    }
+
+    /// <summary>
+    /// Writes the in-memory buffer to the file. Called on every state change and on copy. What Claude
+    /// left in it when it failed or was called off is no change to keep.
+    /// </summary>
+    private void Flush()
+    {
+        TakeOutsideChange();
+        document?.Flush(editor.Text);
+
+        if (activeCommand is not { Status: CommandStatus.Running })
+            claudeHasFile = false;
+    }
 
     /// <summary>
     /// For everything that goes on without the file: a sync client or a virus scanner holds it for a
@@ -2138,6 +2449,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CopiesNote));
         OnPropertyChanged(nameof(CopyNoteTooltip));
         OnPropertyChanged(nameof(CopyButtonTooltip));
+        OnPropertyChanged(nameof(HerdrButtonTooltip));
         suppressConfigSave = false;
 
         if (preReleasesBefore != GetsPreReleases)
@@ -2162,6 +2474,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     partial void OnSelectedDeviceChanged(AudioDeviceInfo? value)
     {
         OnPropertyChanged(nameof(MicrophoneTooltip));
+        OnPropertyChanged(nameof(TraceTooltip));
 
         if (suppressConfigSave || value is null)
             return;
@@ -2264,6 +2577,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(RecordButtonText));
         OnPropertyChanged(nameof(RecordButtonTooltip));
+        OnPropertyChanged(nameof(HerdrButtonTooltip));
         OnPropertyChanged(nameof(PageHint));
     }
 
@@ -2285,15 +2599,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     partial void OnDocumentPathChanged(string value)
     {
+        RefreshFooter();
+    }
+
+    partial void OnMessageIsFreshChanged(bool value) => RefreshFooter();
+
+    partial void OnStatusMessageChanged(string value) => RefreshFooter();
+
+    partial void OnIsWarningChanged(bool value) => RefreshFooter();
+
+    private void RefreshFooter()
+    {
         OnPropertyChanged(nameof(FooterText));
         OnPropertyChanged(nameof(FooterTooltip));
     }
-
-    partial void OnMessageIsFreshChanged(bool value) => OnPropertyChanged(nameof(FooterText));
-
-    partial void OnStatusMessageChanged(string value) => OnPropertyChanged(nameof(FooterText));
-
-    partial void OnIsWarningChanged(bool value) => OnPropertyChanged(nameof(FooterText));
 
     private void ApplyHotkeys()
     {
@@ -2413,6 +2732,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         StatusMessage = message;
         IsWarning = true;
         warningIsAboutCommand = false;
+        warningIsAboutHerdr = false;
     }
 
     /// <summary>
@@ -2425,6 +2745,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         warningIsAboutCommand = true;
     }
 
+    private void WarnAboutHerdr(string message)
+    {
+        Warn(message);
+        warningIsAboutHerdr = true;
+    }
+
     private void ClearCommandWarning()
     {
         if (warningIsAboutCommand)
@@ -2432,6 +2758,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     private bool warningIsAboutCommand;
+
+    /// <summary>Answered by the next one that arrives, for the same reason.</summary>
+    private bool warningIsAboutHerdr;
 
     [RelayCommand]
     private void DismissWarning() => IsWarning = false;
@@ -2442,6 +2771,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public void Shutdown()
     {
+        isClosing = true;
         attention.End();
 
         // Kills Claude inside the call. Left running it would go on editing a file nobody is looking at,
@@ -2491,6 +2821,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         editCardExpiry.Stop();
         messageExpiry.Stop();
         copiedExpiry.Stop();
+        sentExpiry.Stop();
 
         hotkeys.Dispose();
         capture.Dispose();

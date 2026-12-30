@@ -113,7 +113,7 @@ lines verbatim.
 - **Writing `StatusMessage` can erase a standing warning** (`Initialize` and `StopRecordingAsync`
   both did it). Check `IsWarning` before informing, or a real failure becomes a silent one.
 - **ElevenLabs keyterms are repeated parameters, never a JSON array.** Batch 1000 x 50 chars,
-  realtime 50 x 20, at most 5 words per term, and `< > { } [ ] \` are forbidden inside a term. One
+  realtime 100 terms and 1000 chars over all of them, at most 5 words per term, and `< > { } [ ] \` are forbidden inside a term. One
   bad term kills the whole request, so `KeytermPlanner` drops rather than repairs.
 - **`vpk upload` reads the asset names from its own manifest, not from the directory.** Renaming a
   file between `pack` and `upload` fails with "Could not find file" and leaves a draft release
@@ -131,6 +131,9 @@ lines verbatim.
   knows the fingerprint of the text being replaced. Add it in the same commit, compute it with
   `ConfigMigration.Fingerprint`, and pin it in `ConfigMigrationTests` against the literal old text
   in `ShippedDefaults` — a wrong fingerprint fails nothing and migrates nobody.
+- **A default that may change is not written at all.** `copy.note` and the models under `stt` are null in
+  the file until somebody sets them, and `Resolve...` supplies the shipped value. Do it that way for a new
+  one; the fingerprints above are for what is already out there.
 - **`MumblrConfig` keeps keys it does not know** (`Unknown`), because every save rewrites the whole
   file. A removed setting therefore stays in people's files; give a new one a new name rather than a
   retired one's.
@@ -156,4 +159,15 @@ lines verbatim.
   and sets everything in bold; that is why `Assets/Fonts` has two folders.
 - **Test classes that set the API key share a collection** (`ApiKeyCollection`). The environment
   belongs to the process, and a class cleaning up beside another took its key away mid-test.
+- **Every herdr server has a focused pane of its own.** Which one the user sees is `selected` in
+  `herdr machine list --json` - not in herdr's documentation, only in its output. No `selected`, no guess.
+- **`herdr pane send-text` writes bytes, not a paste.** A `\r` in them is Enter. `HerdrPaste` strips every
+  control character and puts the paste markers on; nothing goes to a pane around it.
+- **The dictation file can change under the window** since its name opens it. `Flush` takes such a change
+  in first - except while `claudeHasFile`, when what is in it is a half-finished edit, and that lasts until
+  a write has gone through, not until Claude has ended.
+- **What can be undone is a stack of history entries** (`Stand`). Text and row used to be kept apart and
+  matched by their label, and with changes that do not come from Claude the wrong one was undone.
+- **ElevenLabs refuses a tenth connection at once** ("rate_limited"), and a refused session reads as a
+  take without words. Two measurements side by side are enough to get there.
 - **Check CLI flags against `claude --help`,** never against memory.
