@@ -37,12 +37,13 @@ need to run them for a pull request; say so if you changed a request or a shippe
 | `src/Mumblr.App` | The Avalonia window, WASAPI capture, Windows hotkeys, updates through Velopack. |
 | `test/Mumblr.Core.Tests` | Unit tests of the core |
 | `test/Mumblr.App.Tests` | Headless tests of the view model and the real window |
+| `tools/demo` | Makes the pictures and clips in `docs/assets`, without a display and without a call to anybody |
 
 ## What a pull request needs
 
 - A test for what changed, and a green `dotnet test`. CI runs it on Windows.
 - A line in [CHANGELOG.md](CHANGELOG.md) if somebody who uses mumblr would notice, and the documentation if
-  it says something else now.
+  it says something else now. If the window looks different, `tools/demo/record.sh` makes the pictures again.
 - English for code, comments, commits and everything in the window.
 
 [AGENTS.md](AGENTS.md) goes further: the design rules of the window, how a release is made, and the traps

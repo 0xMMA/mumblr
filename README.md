@@ -10,8 +10,9 @@
 mumblr writes down what you say, as markdown in the folder you start it from, and lets your own Claude
 Code edit it. A narrow window that stands beside your terminal. Free for Windows (x64).
 
-<img src="docs/assets/recording.png" width="400" alt="The mumblr window while recording: the band with the record button is red, and the words still being recognised are tinted." />&nbsp;
-<img src="docs/assets/edited.png" width="400" alt="The same window after an edit by Claude: the text is a structured prompt, and a card says what changed and offers an undo." />
+![mumblr beside a terminal: somebody dictates three loose sentences about a checkout, runs /prompt, gets them back as a prompt with constraints and open questions, copies it and pastes it into a coding agent](docs/assets/demo.webp)
+
+<sub>The real window and what Claude really answered, staged and sped up. The terminal is a mock-up.</sub>
 
 ## What it does
 
@@ -22,8 +23,9 @@ Code edit it. A narrow window that stands beside your terminal. Free for Windows
 - **Get a prompt.** `/prompt` turns thinking out loud into something a coding agent can work with, and lists
   what you left open as questions. `/` also offers your own Claude Code skills and commands.
 - **Hand it over.** **Copy** puts one short line in front, so the agent knows that it was spoken. If you use
-  [herdr](https://herdr.dev), **To herdr** puts the text straight into the pane you are looking at, also on
-  a machine over SSH. Enter stays yours.
+  [herdr](https://herdr.dev), one click on **To herdr** ends the recording, puts the text into the pane you
+  are looking at, also on a machine over SSH, and takes you there. Enter is the only key you press:
+  [see it](docs/guide.md#into-herdr).
 - **Keep it at hand.** The pin holds the window in front of all others.
 
 ## Install

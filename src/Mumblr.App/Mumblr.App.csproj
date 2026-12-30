@@ -34,6 +34,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Mumblr.App.Tests" />
+    <InternalsVisibleTo Include="Mumblr.Demo" />
   </ItemGroup>
 
   <ItemGroup>

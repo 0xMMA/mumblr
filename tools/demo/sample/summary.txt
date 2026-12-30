@@ -1,0 +1,1 @@
+Split the checkout dictation into sections for what is wanted, context and constraints, dropped the spoken filler, and added an 'Open questions' section with five questions, including the undecided retry limit.

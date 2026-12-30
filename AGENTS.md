@@ -65,6 +65,9 @@ and control themes are in `Views/Styles.axaml`; a hex value in `MainWindow.axaml
 It is drawn for 480 px and has to hold at 400. `WindowLayoutTests` checks that nothing is cut off
 or covered, with the real fonts, but not whether it looks right. Look at it: a headless render
 through Skia (`UseSkia()`, `UseHeadlessDrawing = false`, `CaptureRenderedFrame()`) needs no display.
+`tools/demo/record.sh` does it that way for the pictures and clips in `docs/assets`: run it when the window
+has changed, look at the result, and keep the examples in `tools/demo/sample` neutral - what is in the menu
+there is in the picture, and the repo is public.
 
 Code, comments, commit messages, task files and repo docs are English. Comments say *why*; delete
 one that only restates the code. Match the density of the file you are editing.

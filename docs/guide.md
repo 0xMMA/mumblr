@@ -40,9 +40,11 @@ At the bottom:
 - **The pin** keeps the window in front of all others, so it can float over the terminal it is
   feeding. It is remembered for the next start.
 
+<img src="assets/herdr.png" width="400" alt="The window with the pin at the bottom switched on, and To herdr next to Copy." />
+
 ### Into herdr
 
-<img src="assets/herdr.png" width="400" alt="The mumblr window with the To herdr button next to Copy and the pin at the bottom switched on." />
+![Somebody dictates two sentences and clicks To herdr while still recording: the text is in the terminal's input, the page is empty again, and Enter sends it](assets/demo-herdr.webp)
 
 If [herdr](https://herdr.dev) is installed on the same computer, there is a second button next to
 Copy. **To herdr** puts what Copy would take into the pane you are looking at there, also when that
@@ -59,6 +61,8 @@ is waiting for an answer gets nothing, because the text would be taken for the a
 an agent in it gets the text as one line, so that no shell runs it line by line.
 
 ## Dictating
+
+<img src="assets/recording.png" width="400" alt="The mumblr window while recording: the band with the record button is red, and the words still being recognised are tinted." />
 
 Your speech becomes the text on the page. Two interchangeable backends, switchable in the window:
 
@@ -102,6 +106,8 @@ when they could be two people, and nothing outside that part is touched. That co
 header prompt (`claude.headerPrompt`) - an edited one keeps whatever you wrote.
 
 ### Skills behind the slash
+
+<img src="assets/edited.png" width="400" alt="The window after /prompt: the text is a structured prompt, and a card says what changed and offers an undo." />
 
 Type `/` and the menu lists what your own Claude Code offers: your skills and commands in `~/.claude`,
 then those of the plugins you have enabled. Type on to narrow it down, arrows to choose, Enter to run,

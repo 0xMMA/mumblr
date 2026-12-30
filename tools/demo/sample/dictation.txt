@@ -1,0 +1,3 @@
+Okay so the checkout. When the payment fails we show a blank page, and people think their money is gone.
+I want an error message there that says nothing was charged, and a button to try again. The cart has to stay.
+Don't touch the webhook, that one works. And I'm not sure yet how often somebody may try again.
