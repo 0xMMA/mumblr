@@ -34,12 +34,14 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
     /// <summary>All words are in and the line is being cut. What happens to it now is nobody's failure.</summary>
     private volatile bool saidGoodbye;
 
+    private bool IsComplete => saidGoodbye || lastWords is { All.IsCompleted: true };
+
     /// <summary>The first failure is the one to report; that the line is dead afterwards only follows from it.</summary>
     private int failures;
 
     private TimeSpan connecting;
 
-    /// <summary>The server answers every commit, so silence means that the end is missing.</summary>
+    /// <summary>The server answers the stop, if only with an error, so silence means that the end is missing.</summary>
     internal TimeSpan AnswerWithin { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
@@ -260,7 +262,7 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
                 var result = await ws.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
-                    if (!saidGoodbye)
+                    if (!IsComplete)
                         Fail(new IOException("ElevenLabs ended the session"));
                     break;
                 }
@@ -280,7 +282,7 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
         }
         catch (Exception ex)
         {
-            if (!saidGoodbye)
+            if (!IsComplete)
                 Fail(ex);
         }
         finally

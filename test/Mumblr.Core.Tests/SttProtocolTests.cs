@@ -327,14 +327,17 @@ public class RealtimeSttProtocolTests
         failures.ShouldHaveSingleItem().Message.ShouldBe(message);
     }
 
-    [Fact]
-    public async Task A_server_that_hangs_up_at_the_goodbye_has_not_failed()
+    [Theory]
+    [InlineData(false, "Alles da.")]
+    [InlineData(true, "Alles da.", "")]
+    public async Task A_server_that_hangs_up_when_all_is_said_has_not_failed(bool beforeTheGoodbye, params string[] replies)
     {
         var token = TestContext.Current.CancellationToken;
         await using var server = await FakeElevenLabsServer.StartAsync();
         server.RealtimeReplies = [];
-        server.CommitReplies = [Committed("Alles da.")];
-        server.HangsUp = true;
+        server.CommitReplies = [.. replies.Select(Committed)];
+        server.HangsUp = !beforeTheGoodbye;
+        server.EndsAtCommit = beforeTheGoodbye;
         await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key");
         var committed = new List<string>();
         var failures = new List<Exception>();
