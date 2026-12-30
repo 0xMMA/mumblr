@@ -87,6 +87,9 @@ That triggers `.github/workflows/release.yml` — test, publish, Velopack pack, 
 portable zip and the installer. The tag is the single source of truth for the assembly version,
 the `...` menu and the release page, so they cannot disagree.
 
+- **Something new goes out as a beta first**: `vX.Y.Z-beta.N`, tagged on its branch once CI is green and the
+  review is through. Michael tries it in his own work. Only when he says that it is good does the branch go into
+  `main`, by fast-forward, and `vX.Y.Z` after it. What he finds until then is the next beta.
 - Every workflow needs `fetch-depth: 0`. A shallow checkout has no tags and the build calls itself
   `0.0.0-alpha.0`.
 - Merged is not released. Check whether the newest tag is behind `main` before saying a bug is
