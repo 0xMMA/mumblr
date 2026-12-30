@@ -16,7 +16,7 @@ public sealed class HoldButton : Button
 {
     public static readonly StyledProperty<ICommand?> HoldCommandProperty = AvaloniaProperty.Register<HoldButton, ICommand?>(nameof(HoldCommand));
 
-    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(700) };
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(350) };
 
     /// <summary>The hold has done its work, and the release that ends it is no click.</summary>
     private bool held;

@@ -117,7 +117,7 @@
             <Style Selector="^:holding /template/ Border#PART_Fill">
                 <Setter Property="Opacity" Value="1" />
                 <Style.Animations>
-                    <Animation Duration="0:0:0.7" FillMode="Forward">
+                    <Animation Duration="0:0:0.35" FillMode="Forward">
                         <KeyFrame Cue="0%"><Setter Property="ScaleTransform.ScaleX" Value="0" /></KeyFrame>
                         <KeyFrame Cue="100%"><Setter Property="ScaleTransform.ScaleX" Value="1" /></KeyFrame>
                     </Animation>

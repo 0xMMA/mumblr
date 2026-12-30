@@ -147,7 +147,7 @@ public sealed class MainWindowTests : IDisposable
     private static readonly TimeSpan LongEnough = TimeSpan.FromMilliseconds(400);
 
     /// <summary>
-    /// A press that must not become a hold gets an hour for it: on a busy build machine the 700 ms are over
+    /// A press that must not become a hold gets an hour for it: on a busy build machine the 350 ms are over
     /// before the release has been handled.
     /// </summary>
     private static Mumblr.App.Views.Controls.HoldButton ClearButton(MainWindow window, TimeSpan holdTime)
