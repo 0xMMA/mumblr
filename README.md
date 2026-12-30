@@ -8,7 +8,7 @@
 **Think out loud, get a prompt.**
 
 mumblr writes down what you say, as markdown in the folder you start it from, and lets your own Claude
-Code edit it. A narrow window that stands beside your terminal. Free for Windows.
+Code edit it. A narrow window that stands beside your terminal. Free for Windows (x64).
 
 <img src="docs/assets/recording.png" width="400" alt="The mumblr window while recording: the band with the record button is red, and the words still being recognised are tinted." />&nbsp;
 <img src="docs/assets/edited.png" width="400" alt="The same window after an edit by Claude: the text is a structured prompt, and a card says what changed and offers an undo." />
@@ -31,14 +31,12 @@ Code edit it. A narrow window that stands beside your terminal. Free for Windows
 You need an [ElevenLabs](https://elevenlabs.io) key, which is billed per minute of audio, and
 [Claude Code](https://claude.com/claude-code) on your `PATH` if you want the edits.
 
-1. Download `Setup.exe` from the [latest release](https://github.com/0xMMA/mumblr/releases/latest) and run it.
-   (`Portable.zip` runs from wherever you unzip it; put that folder on your `PATH` yourself.)
-2. Set your key: `setx ELEVENLABS_API_KEY "your-key"`
-3. Open a **new** terminal, go to the repository you are working in, and start it:
-
-```
-mumblr .
-```
+1. Set your key in a terminal: `setx ELEVENLABS_API_KEY "your-key"`
+2. Download `Setup.exe` from the [latest release](https://github.com/0xMMA/mumblr/releases/latest) and run it.
+   It is not signed, so Windows may ask whether you trust it. (`Portable.zip` runs from wherever you unzip it;
+   put that folder on your `PATH` yourself.)
+3. Open a **new** terminal, go to the repository you are working in, and start it with `mumblr .`
+4. Pick your microphone at the top of the window, and press **Record**.
 
 ## Privacy
 

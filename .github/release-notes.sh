@@ -33,7 +33,7 @@ cat <<END
 - **Setup.exe** installs mumblr for your user and puts it on your \`PATH\`. Open a new terminal afterwards.
 - **Portable.zip** runs from wherever you unzip it. Put that folder on your \`PATH\` yourself.
 
-New here? The [setup]($repository#setup) takes an ElevenLabs key and Claude Code.
+New here? The [setup]($repository#install) takes an ElevenLabs key and Claude Code.
 END
 
 if [ -n "$previous" ]; then

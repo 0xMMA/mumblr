@@ -6,9 +6,11 @@ writes it anywhere. The window says only when a key is missing.
 
 ## Reporting a vulnerability
 
-Reach the author through the [GitHub profile](https://github.com/0xMMA) for anything that should not be
-public first. For the rest an [issue](https://github.com/0xMMA/mumblr/issues) with the shape of the problem
-is fine. No keys, no tokens and no dictated content in either.
+[Report it privately](https://github.com/0xMMA/mumblr/security/advisories/new) on GitHub: only the
+maintainer sees it until there is a fix. Say what somebody could do with it and how to reproduce it. No keys,
+no tokens and no dictated content, not even there.
+
+Anything that may be public from the start is an [issue](https://github.com/0xMMA/mumblr/issues).
 
 Fixes go into the next release; older ones are not patched.
 
