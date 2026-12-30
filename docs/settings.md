@@ -1,0 +1,70 @@
+# Settings
+
+## The keys, from the environment
+
+```powershell
+setx ELEVENLABS_API_KEY "your-key"    # XI_API_KEY also works
+```
+
+Two settings are deliberately not in the settings file. `ELEVENLABS_API_KEY` (or `XI_API_KEY`) carries
+the transcription key, and `MUMBLR_GITHUB_TOKEN` lets the updater read the release feed of a private
+repository. Both come from the environment only, never from config and never from the repo.
+
+## The settings file
+
+Everything else lives in `%APPDATA%\mumblr\config.json` (**Settings file** in the `...` menu opens it;
+save it and mumblr follows). A file that cannot be read is never written over: mumblr says so, carries
+on without it, and picks it up once you have fixed it. One file, shared by every window: `mumblr .` is
+meant to be run per repo folder, and a setting changed in one window reaches the others by itself. A
+change that arrives during a recording or a running command waits for it to end rather than swapping
+the microphone underneath it.
+
+| Setting | Meaning |
+|---|---|
+| `microphoneDeviceId` | The chosen capture endpoint. mumblr never falls back to the Windows default; if the device is gone it asks. |
+| `sttMode` | `Realtime` or `Batch` |
+| `keyterms` | Priority ordered. The head of the list survives the realtime limit of 100 terms and 1000 characters in all. A term carrying `< > { } [ ] \` or more than five words is dropped - ElevenLabs refuses the whole request over one bad term. Past 100 terms every batch request is billed as at least 20 seconds, and keyterms carry a 20% surcharge; spoken commands therefore send only the first 100. |
+| `dictionary` | Literal replacements applied to committed text |
+| `copy` | `speechToTextNote` (the **Dictation note** checkbox), `note` (your own wording for the line) |
+| `hotkeys` | `enabled` (switched in the `...` menu, off on a fresh install), `toggleRecording`, `copy`, `revertCommand` (undo), `commandHoldKey` |
+| `claude` | `model`, `effort`, `headerPrompt`, allowed/disallowed tools, timeout |
+| `alwaysOnTop` | The pin. Read when a window opens. |
+| `updates` | `preReleases` (switched in the `...` menu; unset follows the build you installed) |
+| `stt` | `realtimeModel` and `batchModel` (unset for the ones mumblr ships with; `scribe_v2_realtime` and `scribe_v2` are the older ones), `noVerbatim`, `languageCode` (what the language picker chose, unset for any language), `languages` (what it offers; with a language picked, Realtime also allows the others in it), base URL, VAD silence threshold, `keytermsEncoding` |
+
+## Hotkeys
+
+Default hotkeys: `Ctrl+Alt+Space` record, hold `Ctrl+Alt+D` for a command, `Ctrl+Alt+C` copy,
+`Ctrl+Alt+Z` undo. They work while your IDE or terminal has focus - which is the point, and also the
+risk: a chord that collides with a game or another tool starts a recording you did not want. So a
+fresh install starts with them **off**: the buttons do everything, and **Turn global hotkeys on** in
+the `...` menu is there once you have decided you want them. While they are on, the bottom of the
+window says **Hotkeys on**, and a click there turns them off again, unregistering the chords and
+removing the keyboard hook. The state is saved either way. An upgrade keeps whatever you had.
+
+## PATH
+
+The installer adds mumblr to your user `PATH` and removes it again on uninstall, so `mumblr .` works
+from any folder. A `PATH` change only reaches new terminals - the one you installed from still will
+not find it. For the portable build, add the folder you unzipped to `PATH` by hand:
+
+```powershell
+$dir = "C:\where\you\unzipped"
+[Environment]::SetEnvironmentVariable('Path', "$([Environment]::GetEnvironmentVariable('Path','User'));$dir", 'User')
+```
+
+## Updates and pre-releases
+
+mumblr looks for an update when it starts and when you ask it to in the `...` menu. It downloads what
+it finds and installs it when you press the button, not before.
+
+A normal release (`v0.2.1`) is stable; one tagged `v0.2.1-beta.1` is a pre-release, with `-win-beta-`
+in its filename. **Switch to pre-releases** in the `...` menu offers you the newest of both, so you
+also get the stable release that ends a round of betas. **Switch to stable releases** offers the way
+back: the latest stable release, even though it is older than the pre-release you are running. You can
+also stay, and get the next stable one when it is out. Until you use the switch, the build you
+installed decides.
+
+Going back to 0.3.2 has two catches: it has no switch, so the next pre-release is a download by hand
+again, and it drops the settings it does not know: the wording of the dictation note, the pin, a
+transcription model you picked, and this switch.

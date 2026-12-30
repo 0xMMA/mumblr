@@ -8,8 +8,8 @@ in a subagent that cannot see the conversation.
 What it does inherit is the brief. A review pointed only at the parts you were already thinking
 about inherits your blind spots with them — the state machine and the release pipeline get read
 closely while a German button label sits untouched in an English window. Name what you did *not*
-look at: every string the user sees, the layout at the shipped window size, and whether the README
-still describes what the code does.
+look at: every string the user sees, the layout at the shipped window size, and whether the README,
+`docs/guide.md` and `docs/settings.md` still describe what the code does.
 
 Act on what comes back before you report, and judge it rather than applying it. A finding can be
 correct and still point at the wrong fix; you have the whole picture, the reviewer has one pass.
