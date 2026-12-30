@@ -280,6 +280,25 @@ public sealed class MainWindowTests : IDisposable
         window.Topmost.ShouldBeFalse();
     }
 
+    /// <summary>The click that brings the window back may be one on Undo, and must meet the row it was meant for.</summary>
+    [AvaloniaFact]
+    public async Task A_change_made_elsewhere_comes_in_behind_the_click_that_brought_the_window_back()
+    {
+        var (window, viewModel) = Open();
+        window.Text = "Eins.";
+        await viewModel.CopyCommand.ExecuteAsync(null);
+        await PumpAsync();
+        File.WriteAllText(viewModel.DocumentPath, "Eins. Zwei.");
+
+        var other = new Window();
+        other.Show();
+        window.Activate();
+        window.Text.ShouldBe("Eins.");
+        await PumpAsync();
+        window.Text.ShouldBe("Eins. Zwei.");
+        other.Close();
+    }
+
     [AvaloniaFact]
     public async Task A_click_on_the_file_name_opens_the_file()
     {

@@ -99,7 +99,12 @@ public partial class MainWindow : Window, IEditorHost, IAttentionService
         {
             card.PointerEntered += (_, _) => ViewModel?.HoldEditCard(true);
             card.PointerExited += (_, _) => ViewModel?.HoldEditCard(false);
-            Activated += (_, _) => ViewModel?.WindowActivated(true);
+            Activated += (_, _) =>
+            {
+                ViewModel?.WindowActivated(true);
+                // Behind the click that may have done it.
+                Dispatcher.UIThread.Post(() => ViewModel?.CatchUpWithFile(), DispatcherPriority.Background);
+            };
             Deactivated += (_, _) => ViewModel?.WindowActivated(false);
             card.PropertyChanged += (_, e) =>
             {

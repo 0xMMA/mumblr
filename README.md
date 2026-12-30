@@ -82,8 +82,9 @@ first and waits for the last words.
 
 The text arrives as a paste and stays in the input, and the window herdr runs in comes to the front.
 mumblr never presses Enter: you read it over there and send it yourself, with that one key. If you have
-gone to another window in the meantime, you stay there. In a terminal with several tabs the window comes to
-the front with the tab that was open last. An agent that is waiting for an answer gets nothing, because the text would be
+gone to another window in the meantime, or begun something new here, you stay where you are. In a terminal with several tabs the window comes to
+the front with the tab that was open last. What has arrived is cleared from the page, so that the next
+dictation is a message of its own; **Undo** brings it back. An agent that is waiting for an answer gets nothing, because the text would be
 taken for the answer. A pane without an agent in it gets the text as one line, so that no shell runs
 it line by line.
 

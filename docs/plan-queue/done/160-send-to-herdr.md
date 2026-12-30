@@ -51,6 +51,8 @@ button, and the button exists only to save the copy-paste.
 - After the first use: with the text over there, the next key still went to mumblr. The window herdr runs
   in now comes to the front. Michael had also thought of sending Enter along, as an opt-in on holding the
   button; with the focus over there it is one key anyway, so that waits until it is missed.
+- A page that stayed full after sending went along with the next message, several times on the first day.
+  It is cleared now, unless something was added while the text was on its way.
 - The check by hand on Windows is open: a real herdr there, and a machine over SSH.
 - The open question of the first version - a CLI on the client does not reach a herdr on a server - was
   answered by herdr itself: with the servers saved as machines, `--machine <id>` does.

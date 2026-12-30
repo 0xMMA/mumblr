@@ -1926,6 +1926,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Whether anybody can see the card at all, and whether the pointer is on it.</summary>
     private bool windowIsActive = true;
+
+    /// <summary>How often the user has gone to another window. Tells whether they stayed here all along.</summary>
+    private int departures;
     private bool pointerIsOnCard;
 
     /// <summary>Said and done. A failure is not: it stays until it is dismissed or the next thing starts.</summary>
@@ -1960,15 +1963,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public void WindowActivated(bool active)
     {
         windowIsActive = active;
-
-        // Back from the editor the file was opened in.
-        if (active)
-            TryTakeOutsideChange();
+        if (!active)
+            departures++;
 
         // Once running it runs on: leaving after having seen it is an answer too.
         if (active && !IsEditCardExpiring)
             ExpireEditCard();
     }
+
+    /// <summary>
+    /// Back from the editor the file was opened in. Not part of <see cref="WindowActivated"/>: the click that
+    /// brings the window to the front can be one on Undo, and a row put in above it would be hit instead.
+    /// </summary>
+    public void CatchUpWithFile() => TryTakeOutsideChange();
 
     /// <summary>The pointer is on the card: somebody is reading it, or on the way to Undo.</summary>
     public void HoldEditCard(bool held)
@@ -2057,23 +2064,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         // Spoken or typed into the middle of what the edit wrote. What was typed there was about the
         // edit and goes with it. What was said was not, and has no other place left than the end.
-        if (restored is null && editor.Text != before)
-            note = ". What you typed since went with it; Ctrl+Z brings it back.";
-
         if (restored is null)
         {
+            var typed = editor.Text;
             restored = before;
             foreach (var said in entry.SaidSince)
+            {
                 restored += (restored.Length > 0 && !char.IsWhiteSpace(restored[^1]) ? " " : string.Empty) + said;
+                if (typed.IndexOf(said, StringComparison.Ordinal) is >= 0 and var at)
+                    typed = typed.Remove(at, said.Length);
+            }
 
             if (entry.SaidSince.Count > 0)
-                note = ". What you said since is at the end.";
+                note = " What you said since is at the end.";
+            if (!SameWords(typed, entry.TextAfter) && editor.Text != before)
+                note += " What you typed since went with it; Ctrl+Z brings it back.";
         }
 
         editor.Text = restored;
         insertOffset = restored.Length;
         entry.Undone?.Invoke();
         entry.Status = CommandStatus.Reverted;
+        // In the history too: at the bottom it is gone after a moment, and not there at all beside a warning.
+        if (note.Length > 0)
+            entry.Response = AsSentence(entry.Response) + note;
         TryFlush();
 
         CloseEditCard();
@@ -2081,7 +2095,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RefreshUndo();
         OnPropertyChanged(nameof(CanRestoreRaw));
         if (!IsWarning)
-            Inform($"Undone: {entry.CommandText}{note}");
+            Inform($"Undone: {entry.CommandText}{(note.Length > 0 ? "." : string.Empty)}{note}");
     }
 
     // ---------------------------------------------------------------- output
@@ -2132,15 +2146,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         IsSending = true;
         HerdrResult result;
+        string sent;
+        var (departuresBefore, commandBefore) = (departures, Composer.Text);
         try
         {
             if (IsRecording)
             {
                 await StopRecordingAsync();
 
-                // The last words are missing, which is being said, or the window was closed meanwhile.
-                if (recordingFailure is not null || isClosing)
+                if (isClosing)
                     return;
+
+                // Something is missing, which is being said. That the rest has not gone out belongs to it.
+                if (recordingFailure is not null)
+                {
+                    Warn($"{StatusMessage.TrimEnd('.')}. Not sent to herdr.");
+                    return;
+                }
 
                 if (machine.State != SessionState.Idle || IsCommandActive)
                 {
@@ -2157,6 +2179,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            sent = editor.Text;
             result = await herdr.PasteAsync(OutgoingText);
         }
         finally
@@ -2170,6 +2193,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // The next dictation is the next message, and with this one still on the page it would go along again.
+        // Not when something has been added since: that is over here only.
+        TryTakeOutsideChange();
+        var untouched = CanClear && editor.Text == sent;
+        if (untouched)
+            ClearPage("Cleared the page, because its text is in herdr now.");
+
         JustSent = true;
         sentExpiry.Restart();
         if (warningIsAboutHerdr)
@@ -2177,10 +2207,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!IsWarning)
             Inform(result.Message);
 
-        // The one thing left to do is over there: Enter. Whoever has gone somewhere else while this was on its
-        // way is not called back from it.
-        if (windowIsActive && !isClosing)
-            await Task.Run(ShowHerdr);
+        // The one thing left to do is over there: Enter. Only for somebody who has been waiting for it. Whoever
+        // has gone somewhere else is not called back, and whoever has begun something here - a take, a command,
+        // half a sentence in the field - would finish it in the input over there.
+        if (!untouched || departures != departuresBefore || Composer.Text != commandBefore || isClosing)
+            return;
+
+        if (!await ShowHerdrAsync() && !IsWarning)
+            Inform($"{result.Message}. Its window did not come to the front.");
+    }
+
+    private async Task<bool> ShowHerdrAsync()
+    {
+        try
+        {
+            // It talks to other programs' windows, and one of them can hang.
+            return await Task.Run(ShowHerdr).WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
     }
 
     /// <summary>A seam: the tests have no other window to go to.</summary>
@@ -2207,13 +2254,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         TryTakeOutsideChange();
+        ClearPage("Cleared the page.");
+    }
 
+    private void ClearPage(string response)
+    {
         var entry = new CommandLogItem
         {
             CommandText = "Clear",
             Status = CommandStatus.Succeeded,
-            Response = "Cleared the page.",
-            Undone = document.RejoinPage,
+            Response = response,
+            Undone = document!.RejoinPage,
         };
         Stand(entry, editor.Text, string.Empty);
         CommandLog.Insert(0, entry);
@@ -2276,7 +2327,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         var mine = editor.Text;
-        var both = theirs == mine ? mine : EditUndo.Apply(theirs, document.Known, mine);
+        var both = theirs == mine ? mine
+            // Two texts begun on an empty page have no place in common to be put together at.
+            : document.Known.Length == 0 && mine.Length > 0 ? $"{theirs.TrimEnd()}\n\n{mine}"
+            : EditUndo.Apply(theirs, document.Known, mine);
         document.Accept(theirs);
 
         // Typed over there and here alike.
@@ -2291,6 +2345,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Response = both is null
                 ? "Kept the text here, because the two could not be put together. Undo takes the one from the file."
                 : "Took the change over from the file.",
+            Undone = () =>
+            {
+                if (StatusMessage == Conflict)
+                    IsWarning = false;
+            },
         };
         Stand(entry, both is null ? theirs : mine, text);
 
@@ -2309,10 +2368,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         // The first asks for a decision and must outlast the "Copied" that may follow at once.
         if (both is null)
-            Warn("The file was changed in another program too, and the two could not be put together. The text here stayed; undo in Edits takes the other one.");
+            Warn(Conflict);
         else
             Inform("The file was changed in another program. See Edits.");
     }
+
+    private const string Conflict =
+        "The file was changed in another program too, and the two could not be put together. The text here stayed; undo in Edits takes the other one.";
 
     /// <summary>For the moments that do not write: a file that is being saved over there is read the next time.</summary>
     private void TryTakeOutsideChange()

@@ -138,10 +138,31 @@ public sealed class DictationDocument
     /// <summary>Writes the in-memory buffer to disk. Called on every state change and on copy.</summary>
     public void Flush(string text)
     {
-        brokenWrite = text;
-        File.WriteAllText(MarkdownPath, text);
+        try
+        {
+            File.WriteAllText(MarkdownPath, text);
+        }
+        catch (Exception)
+        {
+            brokenWrite = IsAsKnown() ? null : text;
+            throw;
+        }
+
         brokenWrite = null;
         Known = text;
+    }
+
+    /// <summary>A write that was refused has left nothing. False as well when nobody can tell.</summary>
+    private bool IsAsKnown()
+    {
+        try
+        {
+            return File.ReadAllText(MarkdownPath) == Known;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     /// <summary>Reads the file back into the buffer after <c>claude -p</c> edited it.</summary>

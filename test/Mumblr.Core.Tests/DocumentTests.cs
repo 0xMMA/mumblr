@@ -189,5 +189,18 @@ public class DictationDocumentTests : IDisposable
         document.ReadOutsideChange().ShouldBe("Eins.");
     }
 
+    [Fact]
+    public void A_write_that_was_refused_leaves_nothing_of_our_own_behind()
+    {
+        var document = DictationDocument.Create(directory);
+        document.Flush("Eins. Zwei.");
+        File.SetAttributes(document.MarkdownPath, FileAttributes.ReadOnly);
+        Should.Throw<UnauthorizedAccessException>(() => document.Flush("Eins. Zwei. Drei."));
+        File.SetAttributes(document.MarkdownPath, FileAttributes.Normal);
+
+        File.WriteAllText(document.MarkdownPath, "Eins.");
+        document.ReadOutsideChange().ShouldBe("Eins.", "somebody took the end off");
+    }
+
     public void Dispose() => TestDirectories.Delete(directory);
 }

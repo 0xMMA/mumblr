@@ -65,6 +65,7 @@ public sealed class MainViewModelTests : IDisposable
         other.Save(theirs);
     }
 
+    private int herdrShown;
     private readonly FakeSkills skills = new();
 
     /// <summary>The window is named after the folder it dictates into.</summary>
@@ -86,7 +87,11 @@ public sealed class MainViewModelTests : IDisposable
             workspace, editor, configStore, devices, capture, hotkeys, claude, engines, updates, attention,
             skills,
             fileWatcherFactory: (_, _, _) => new NoWatcher(),
-            herdr: herdr);
+            herdr: herdr)
+        {
+            // The real one would pull a herdr of whoever runs the tests to the front.
+            ShowHerdr = () => ++herdrShown > 0,
+        };
         viewModel.Initialize();
         return viewModel;
     }
@@ -2833,26 +2838,67 @@ public sealed class MainViewModelTests : IDisposable
         await viewModel.SendToHerdrCommand.ExecuteAsync(null);
 
         pastedBefore.ShouldBe(1);
+        viewModel.FooterText.ShouldBe("Sent to claude in order-service");
     }
 
-    [AvaloniaTheory]
-    [InlineData(false, true)] // nothing over there to press Enter on
-    [InlineData(true, false)] // gone somewhere else in the meantime
-    public async Task Nobody_is_taken_to_herdr_without_a_reason(bool arrives, bool stillHere)
+    [AvaloniaFact]
+    public async Task A_window_that_did_not_come_is_said()
     {
         var viewModel = CreateViewModel();
         editor.Text = "Der Text.";
-        herdr.Result = new(arrives, "herdr says something");
+        viewModel.ShowHerdr = () => false;
+
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+
+        viewModel.FooterText.ShouldBe("Sent to claude in order-service. Its window did not come to the front.");
+    }
+
+    /// <summary>Whoever has begun something else in the meantime would finish it in the input over there.</summary>
+    [AvaloniaTheory]
+    [InlineData("it did not arrive")]
+    [InlineData("another window")]
+    [InlineData("another window and back")]
+    [InlineData("half a command")]
+    [InlineData("a command")]
+    [InlineData("a recording")]
+    [InlineData("more text")]
+    public async Task Nobody_is_taken_to_herdr_who_is_not_waiting_for_it(string meanwhile)
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Der Text.";
+        herdr.Result = new(meanwhile != "it did not arrive", "herdr says something");
         herdr.Gate = new();
-        var shown = false;
-        viewModel.ShowHerdr = () => shown = true;
+        claude.AsyncBehaviour = (_, _) => new TaskCompletionSource<CommandResult>().Task;
 
         var sending = viewModel.SendToHerdrCommand.ExecuteAsync(null);
-        viewModel.WindowActivated(stillHere);
+        switch (meanwhile)
+        {
+            case "another window":
+                viewModel.WindowActivated(false);
+                break;
+            case "another window and back":
+                viewModel.WindowActivated(false);
+                viewModel.WindowActivated(true);
+                break;
+            case "half a command":
+                viewModel.Composer.Text = "mach das";
+                break;
+            case "a command":
+                _ = TypeCommandAsync();
+                break;
+            case "a recording":
+                await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+                break;
+            case "more text":
+                editor.Type(" Und noch was.");
+                break;
+        }
+
         herdr.Gate.SetResult();
         await sending;
 
-        shown.ShouldBeFalse();
+        herdrShown.ShouldBe(0);
+        viewModel.CancelEditCommand.Execute(null);
     }
 
     [AvaloniaFact]
@@ -2886,11 +2932,49 @@ public sealed class MainViewModelTests : IDisposable
         editor.Clipboard.ShouldBeNull();
         viewModel.HerdrButtonText.ShouldBe("Sent");
         viewModel.FooterText.ShouldBe("Sent to claude in order-service");
-        File.ReadAllText(viewModel.DocumentPath).ShouldBe("Der Text.");
 
+        editor.Text = "Der nächste.";
         viewModel.CopiesNote = false;
         await viewModel.SendToHerdrCommand.ExecuteAsync(null);
-        herdr.Pasted[^1].ShouldBe("Der Text.");
+        herdr.Pasted[^1].ShouldBe("Der nächste.");
+    }
+
+    [AvaloniaFact]
+    public async Task What_was_sent_is_off_the_page_and_an_undo_away()
+    {
+        var viewModel = CreateViewModel();
+        await DictateAsync(viewModel, "Der Text.");
+
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+
+        editor.Text.ShouldBeEmpty();
+        viewModel.IsEditCardOpen.ShouldBeTrue();
+        viewModel.CurrentEdit!.IsNextUndo.ShouldBeTrue();
+        viewModel.CanRestoreRaw.ShouldBeFalse("the next dictation is an original of its own");
+
+        viewModel.RevertLastCommandCommand.Execute(null);
+        editor.Text.ShouldBe("Der Text.");
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe("Der Text.");
+    }
+
+    [AvaloniaFact]
+    public async Task What_did_not_arrive_or_was_added_on_the_way_stays_on_the_page()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Der Text.";
+        herdr.Result = new(false, "herdr is not running.");
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        editor.Text.ShouldBe("Der Text.");
+
+        herdr.Result = new(true, "Sent to claude");
+        herdr.Gate = new();
+        var sending = viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        editor.Type(" Und noch was.");
+        herdr.Gate.SetResult();
+        await sending;
+
+        editor.Text.ShouldBe("Der Text. Und noch was.");
+        viewModel.CommandLog.ShouldBeEmpty();
     }
 
     [AvaloniaFact]
@@ -2932,6 +3016,7 @@ public sealed class MainViewModelTests : IDisposable
         viewModel.IsRecording.ShouldBeFalse();
         viewModel.IsWarning.ShouldBeTrue();
         viewModel.StatusMessage.ShouldContain("connection lost");
+        viewModel.StatusMessage.ShouldEndWith("Not sent to herdr.");
     }
 
     [AvaloniaFact]
@@ -3086,13 +3171,13 @@ public sealed class MainViewModelTests : IDisposable
         viewModel.OpenDictationCommand.Execute(null);
 
         File.WriteAllText(viewModel.DocumentPath, "Eins. Zwei, und drei.");
-        viewModel.WindowActivated(true);
+        viewModel.CatchUpWithFile();
 
         editor.Text.ShouldBe("Eins. Zwei, und drei.");
         viewModel.CommandLog.ShouldHaveSingleItem().Headline.ShouldBe("Took the change over from the file.");
 
         // Coming back again finds nothing new.
-        viewModel.WindowActivated(true);
+        viewModel.CatchUpWithFile();
         viewModel.CommandLog.Count.ShouldBe(1);
 
         viewModel.RevertLastCommandCommand.Execute(null);
@@ -3124,7 +3209,7 @@ public sealed class MainViewModelTests : IDisposable
 
         editor.Text = "Das hier.";
         File.WriteAllText(viewModel.DocumentPath, "Das dort.");
-        viewModel.WindowActivated(true);
+        viewModel.CatchUpWithFile();
 
         editor.Text.ShouldBe("Das hier.");
         viewModel.RevertLastCommandCommand.Execute(null);
@@ -3140,7 +3225,7 @@ public sealed class MainViewModelTests : IDisposable
         claude.Behaviour = (_, _) => new CommandResult(false, "It broke.", "", TimeSpan.FromSeconds(1));
 
         await TypeCommandAsync();
-        viewModel.WindowActivated(true);
+        viewModel.CatchUpWithFile();
 
         editor.Text.ShouldBe("Mein Text.");
         File.ReadAllText(viewModel.DocumentPath).ShouldBe("Mein Text.");
@@ -3157,7 +3242,7 @@ public sealed class MainViewModelTests : IDisposable
         viewModel.CurrentEdit!.IsNextUndo.ShouldBeTrue();
 
         File.WriteAllText(viewModel.DocumentPath, "Claudes Text. Und meiner.");
-        viewModel.WindowActivated(true);
+        viewModel.CatchUpWithFile();
         viewModel.CurrentEdit!.IsNextUndo.ShouldBeFalse();
 
         viewModel.RevertLastCommandCommand.Execute(null);
@@ -3194,7 +3279,7 @@ public sealed class MainViewModelTests : IDisposable
 
         editor.Text = "Eins. Zwei.";
         File.WriteAllText(viewModel.DocumentPath, "Eins. Zwei.");
-        viewModel.WindowActivated(true);
+        viewModel.CatchUpWithFile();
 
         editor.Text.ShouldBe("Eins. Zwei.");
         viewModel.CommandLog.ShouldBeEmpty();
@@ -3215,6 +3300,57 @@ public sealed class MainViewModelTests : IDisposable
         viewModel.IsWarning.ShouldBeTrue();
         viewModel.StatusMessage.ShouldContain("could not be put together");
         editor.Clipboard.ShouldEndWith("Das hier.");
+
+        // Followed, and with that answered.
+        viewModel.RevertLastCommandCommand.Execute(null);
+        editor.Text.ShouldBe("Das dort.");
+        viewModel.IsWarning.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public void A_text_begun_over_there_on_a_cleared_page_does_not_run_into_the_one_that_comes_back()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Hier.";
+        viewModel.ClearCommand.Execute(null);
+        File.WriteAllText(viewModel.DocumentPath, "Dort.");
+
+        viewModel.RevertLastCommandCommand.Execute(null);
+
+        editor.Text.ShouldBe("Dort.\n\nHier.");
+    }
+
+    [AvaloniaFact]
+    public async Task An_undo_that_takes_typed_words_along_says_so_beside_the_spoken_ones()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Das Haus steht.";
+        claude.FileContentAfterRun = "Das Gebäude ragt empor.";
+        await TypeCommandAsync();
+        editor.Text = "Das Gebäude ragt hoch empor.";
+        await DictateAsync(viewModel, "Gesagt.");
+
+        viewModel.RevertLastCommandCommand.Execute(null);
+
+        editor.Text.ShouldBe("Das Haus steht. Gesagt.");
+        const string note = "What you said since is at the end. What you typed since went with it; Ctrl+Z brings it back.";
+        viewModel.FooterText.ShouldEndWith(note);
+        viewModel.CommandLog[0].Headline.ShouldEndWith(note);
+    }
+
+    [AvaloniaFact]
+    public async Task A_heading_typed_above_and_words_said_below_an_edit_survive_its_undo()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Das Haus steht.";
+        claude.FileContentAfterRun = "Das Gebäude steht.";
+        await TypeCommandAsync();
+        editor.Text = "Titel\n\n" + editor.Text;
+        await DictateAsync(viewModel, "Gesagt.");
+
+        viewModel.RevertLastCommandCommand.Execute(null);
+
+        editor.Text.ShouldBe("Titel\n\nDas Haus steht. Gesagt.");
     }
 
     [AvaloniaFact]
@@ -3229,7 +3365,7 @@ public sealed class MainViewModelTests : IDisposable
         await viewModel.CopyCommand.ExecuteAsync(null);
 
         File.WriteAllText(viewModel.DocumentPath, "Vorweg. Eins. Noch eins.\n\nZwei.");
-        viewModel.WindowActivated(true);
+        viewModel.CatchUpWithFile();
         engines.Last!.Commit("Und noch eins.");
         await PumpAsync();
 
@@ -3255,7 +3391,7 @@ public sealed class MainViewModelTests : IDisposable
         Directory.Delete(viewModel.DocumentPath);
         File.Delete(aside);
         File.WriteAllText(viewModel.DocumentPath, "Halb fertig");
-        viewModel.WindowActivated(true);
+        viewModel.CatchUpWithFile();
         editor.Text.ShouldBe("Mein Text.");
 
         await viewModel.CopyCommand.ExecuteAsync(null);
@@ -3263,7 +3399,7 @@ public sealed class MainViewModelTests : IDisposable
 
         // And from here on a change is a change again.
         File.WriteAllText(viewModel.DocumentPath, "Mein Text, neu.");
-        viewModel.WindowActivated(true);
+        viewModel.CatchUpWithFile();
         editor.Text.ShouldBe("Mein Text, neu.");
     }
 
@@ -3300,7 +3436,7 @@ public sealed class MainViewModelTests : IDisposable
                     File.WriteAllText(viewModel.DocumentPath, file.Insert(random.Next(2) * file.Length, $" fremd{++word}. "));
                     break;
                 case 3:
-                    viewModel.WindowActivated(true);
+                    viewModel.CatchUpWithFile();
                     break;
                 case 4:
                     viewModel.ClearCommand.Execute(null);

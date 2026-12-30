@@ -24,7 +24,39 @@ public static class EditUndo
 
         return later.OldEnd <= edit.Start
             ? string.Concat(before.AsSpan(0, later.Start), later.Text(now), before.AsSpan(later.OldEnd))
-            : null;
+            : ApplyInPlace(before, after, now, edit);
+    }
+
+    /// <summary>
+    /// Something changed in front of the edit and something behind it. What the edit wrote is then still
+    /// there, and can be told from the rest as long as it is there once.
+    /// </summary>
+    private static string? ApplyInPlace(string before, string after, string now, Span edit)
+    {
+        // Whole words. "Haus" to "Maus" is one letter, and one letter is found in anything.
+        var (start, oldEnd, newEnd) = edit;
+        while (start > 0 && !char.IsWhiteSpace(after[start - 1]))
+            start--;
+        for (; newEnd < after.Length && !char.IsWhiteSpace(after[newEnd]); newEnd++)
+            oldEnd++;
+
+        var written = after[start..newEnd];
+        if (string.IsNullOrWhiteSpace(written) || Once(after, written) is null || Once(now, written) is not { } at)
+            return null;
+
+        return string.Concat(now.AsSpan(0, at), before.AsSpan(start, oldEnd - start), now.AsSpan(at + written.Length));
+    }
+
+    /// <summary>Where it stands as words of its own, or null when that is nowhere or in several places.</summary>
+    private static int? Once(string text, string words)
+    {
+        var at = text.IndexOf(words, StringComparison.Ordinal);
+        if (at < 0 || text.IndexOf(words, at + 1, StringComparison.Ordinal) >= 0)
+            return null;
+
+        var end = at + words.Length;
+        return (at == 0 || char.IsWhiteSpace(text[at - 1]) || char.IsWhiteSpace(words[0]))
+            && (end == text.Length || char.IsWhiteSpace(text[end]) || char.IsWhiteSpace(words[^1])) ? at : null;
     }
 
     /// <summary>

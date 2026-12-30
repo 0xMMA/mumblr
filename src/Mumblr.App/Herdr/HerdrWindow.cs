@@ -29,8 +29,9 @@ internal static partial class HerdrWindow
             if (window == IntPtr.Zero)
                 return false;
 
+            // Without waiting for it: a terminal that hangs would hang this too.
             if (IsIconic(window))
-                ShowWindow(window, SwRestore);
+                ShowWindowAsync(window, SwRestore);
 
             // Windows allows this to the program in front, which mumblr is while its button is being pressed.
             return SetForegroundWindow(window);
@@ -43,47 +44,60 @@ internal static partial class HerdrWindow
     }
 
     /// <summary>
-    /// The window that shows one of these processes, the one used last when there are several. herdr's server
-    /// is a process of the same name without a window, and so is every call of its CLI.
+    /// The window that shows one of these processes, the one used last when there are several.
     /// </summary>
     internal static IntPtr Find(IEnumerable<int> processIds)
     {
-        var windows = processIds.Select(WindowOf).Where(window => window != IntPtr.Zero).ToHashSet();
+        var ids = processIds.ToList();
+
+        // Ancestors only when no console names its window. herdr's server is a child of the herdr that started it
+        // and has no console: asked for its ancestors it leads to Windows Terminal, which is one process, and
+        // from there to whichever of its windows was used last. That can be another prompt, and Enter comes next.
+        return Topmost(ids.Select(ConsoleWindowOf)) is var window && window != IntPtr.Zero
+            ? window
+            : Topmost(ids.Select(WindowOfAnAncestor));
+    }
+
+    private static IntPtr Topmost(IEnumerable<IntPtr> candidates)
+    {
+        var windows = candidates.Where(window => window != IntPtr.Zero).ToHashSet();
         if (windows.Count <= 1)
             return windows.FirstOrDefault();
 
         // From the top of the stack down.
-        for (var window = GetTopWindow(IntPtr.Zero); window != IntPtr.Zero; window = GetWindow(window, GwHwndNext))
+        var topmost = IntPtr.Zero;
+        EnumWindows((window, _) =>
+        {
             if (windows.Contains(window))
-                return window;
-
-        return windows.First();
+                topmost = window;
+            return topmost == IntPtr.Zero;
+        }, IntPtr.Zero);
+        return topmost;
     }
 
-    private static IntPtr WindowOf(int processId)
+    /// <summary>
+    /// Windows Terminal makes itself the owner of the invisible window its consoles have, and moves that along
+    /// with a tab. An old console window is the visible one itself.
+    /// </summary>
+    internal static IntPtr ConsoleWindowOf(int processId)
     {
-        // Windows Terminal makes itself the owner of the invisible window its consoles have, and moves that
-        // along with a tab. An old console window is the visible one itself.
-        if (AttachConsole((uint)processId))
-        {
-            IntPtr window;
-            try
-            {
-                window = GetAncestor(GetConsoleWindow(), GaRootOwner);
-            }
-            finally
-            {
-                FreeConsole();
-            }
+        if (!AttachConsole((uint)processId))
+            return IntPtr.Zero;
 
-            if (IsShown(window))
-                return window;
+        IntPtr window;
+        try
+        {
+            window = GetAncestor(GetConsoleWindow(), GaRootOwner);
+        }
+        finally
+        {
+            FreeConsole();
         }
 
-        // Other terminals do not say so. There it is the program that started the shell that started herdr.
-        return WindowOfAnAncestor(processId);
+        return IsShown(window) ? window : IntPtr.Zero;
     }
 
+    /// <summary>For terminals that do not say so: the program that started the shell that started herdr.</summary>
     private static IntPtr WindowOfAnAncestor(int processId)
     {
         try
@@ -136,7 +150,6 @@ internal static partial class HerdrWindow
     }
 
     private const uint GaRootOwner = 3;
-    private const uint GwHwndNext = 2;
     private const int SwRestore = 9;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -167,11 +180,11 @@ internal static partial class HerdrWindow
     [LibraryImport("user32.dll")]
     private static partial IntPtr GetAncestor(IntPtr window, uint which);
 
-    [LibraryImport("user32.dll")]
-    private static partial IntPtr GetTopWindow(IntPtr window);
+    private delegate bool EnumWindowsCallback(IntPtr window, IntPtr parameter);
 
-    [LibraryImport("user32.dll")]
-    private static partial IntPtr GetWindow(IntPtr window, uint which);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumWindows(EnumWindowsCallback callback, IntPtr parameter);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -183,7 +196,7 @@ internal static partial class HerdrWindow
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool ShowWindow(IntPtr window, int command);
+    private static partial bool ShowWindowAsync(IntPtr window, int command);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

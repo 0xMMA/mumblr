@@ -88,8 +88,9 @@ the `...` menu and the release page, so they cannot disagree.
   `0.0.0-alpha.0`.
 - Merged is not released. Check whether the newest tag is behind `main` before saying a bug is
   fixed for users.
-- Update `RELEASE_NOTES.md` in the same commit as the work, not at tag time — Velopack ships that
-  file verbatim as the release body.
+- Update `CHANGELOG.md` in the same commit as the work, not at tag time. `.github/release-notes.sh` makes
+  the release body out of the section `## X.Y.Z` of the version in the tag, betas of it included, and
+  the release stops when there is none. Start the section with the first change after a release.
 
 ## The queue
 
@@ -164,8 +165,9 @@ lines verbatim.
 - **`herdr pane send-text` writes bytes, not a paste.** A `\r` in them is Enter. `HerdrPaste` strips every
   control character and puts the paste markers on; nothing goes to a pane around it.
 - **A program in a terminal has no window of its own.** `HerdrWindow` attaches to its console for a moment
-  and asks who owns that console's invisible window, which is how Windows Terminal names itself. The process
-  that started it is only the second choice: Windows Terminal is one process with several windows.
+  and asks who owns that console's invisible window, which is how Windows Terminal names itself. The processes
+  that started it count only when no console of any herdr has a window: Windows Terminal is one process with
+  several windows, and herdr's server, which has no console, would lead to the wrong one.
 - **The dictation file can change under the window** since its name opens it. `Flush` takes such a change
   in first - except while `claudeHasFile`, when what is in it is a half-finished edit, and that lasts until
   a write has gone through, not until Claude has ended.

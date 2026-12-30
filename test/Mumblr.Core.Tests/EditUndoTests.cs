@@ -15,6 +15,9 @@ public class EditUndoTests
     [InlineData("A ähm B C D", "A B C D", "A B D", "A ähm B D")]
     // An edit that only deleted, with something said after it.
     [InlineData("Eins. Zwei.", "Eins.", "Eins. Drei.", "Eins. Zwei. Drei.")]
+    // Before it and behind it at once.
+    [InlineData("Das Haus steht.", "Das Maus steht.", "Titel. Das Maus steht. Und mehr.", "Titel. Das Haus steht. Und mehr.")]
+    [InlineData("Der kurze Satz.", "Der sehr viel längere Satz.", "Titel. Der sehr viel längere Satz. Ende.", "Titel. Der kurze Satz. Ende.")]
     // The edit itself, taken back by hand.
     [InlineData("", "Neu.", "Neu. Mehr.", " Mehr.")]
     public void What_came_later_stays_where_it_is(string before, string after, string now, string expected) =>
@@ -36,6 +39,9 @@ public class EditUndoTests
     [Theory]
     [InlineData("alt", "ganz neuer Text", "ganz wirklich neuer Text")]
     [InlineData("alt", "neu", "")]
+    // Its word is there twice, or only as a part of another one.
+    [InlineData("Das Haus steht.", "Das Maus steht.", "Eine Maus. Das Maus steht. Ende.")]
+    [InlineData("Das Haus steht.", "Das Maus steht.", "Titel. Das Mausoleum steht. Ende.")]
     public void A_change_inside_the_edit_cannot_be_told_from_it(string before, string after, string now) =>
         EditUndo.Apply(before, after, now).ShouldBeNull();
 }
