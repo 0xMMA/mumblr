@@ -73,6 +73,8 @@ public class LiveElevenLabsTests
         {
             ModelId = "scribe_v2_realtime",
             Keyterms = ["Aspire", "Vertical Slice", "OpenTelemetry"],
+            LanguageCode = "de",
+            SecondaryLanguages = ["en", "fr"],
         };
 
         var uri = ElevenLabsRequest.BuildRealtimeUri(options, options.Keyterms);
@@ -115,5 +117,8 @@ public class LiveElevenLabsTests
         // The server echoes the accepted configuration back, so this proves the keyterms arrived
         // as separate terms rather than as one packed value.
         first.ShouldContain("Vertical Slice");
+
+        // An unknown code is dropped without an error, so only the echo proves the list arrived.
+        first.ShouldContain("\"secondary_languages\":[\"en\",\"fr\"]");
     }
 }

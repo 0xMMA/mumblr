@@ -14,6 +14,16 @@ The file names carry the version and the channel: `mumblr-0.2.2-win-Setup.exe` i
 `mumblr-0.2.2-beta.1-win-beta-Setup.exe` a preview. A preview only ever updates to previews and a
 stable build only to stable ones, so the download you install is the one you stay on.
 
+### Changed in 0.3.3
+
+- **A picked language no longer stands alone in Realtime.** Picking a language in **LANG** makes it
+  the main one, and the other languages in the list now go along as explicitly allowed. auto is
+  unchanged and still open to every language.
+- **Spoken commands no longer bill like twenty seconds.** A command clip sent the whole keyterm
+  list, and past 100 keyterms ElevenLabs bills every request as at least 20 seconds. Commands now
+  send the first 100; your dictation still gets the full list. Nothing changes if you have 100 or
+  fewer.
+
 ### Changed in 0.3.2
 
 - **Commands know the text came through speech-to-text.** Claude was told that the spoken command

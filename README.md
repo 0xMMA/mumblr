@@ -58,13 +58,15 @@ both built, switchable in the UI:
 
 `no_verbatim` is on, so filler words and false starts are dropped inside the model. The language is
 auto-detected by default, which handles German with English technical terms out of the box; when a
-short take in another language throws the detection off, the **LANG** picker in the toolbar pins it
-for the next recording and for spoken commands, and `stt.languages` in the config is the list it
-offers. Client side there
+short take in another language throws the detection off, the **LANG** picker in the toolbar sets the
+main language for the next recording and for spoken commands, and `stt.languages` in the config is
+the list it offers. In Realtime the other languages in that list stay allowed next to the one you
+picked; auto stays open to every language. Client side there
 is a deterministic dictionary pass with no LLM involved (`clod code` -> `Claude Code`).
 
 **Channel 2 - commands.** Hold the command key (or the **Hold to edit** button), say what to change,
-let go. The clip goes through batch STT, and the resulting command plus the absolute file path go to
+let go. The clip goes through batch STT with the first 100 keyterms - more would bill every few
+seconds of command as 20 - and the resulting command plus the absolute file path go to
 your locally installed `claude -p`, which edits the file with its own Read/Edit tools. Typical
 commands: *delete the last sentence*, *replace X with Y*, *clean this up*, *turn this into a
 prompt*. Expect 15-30 s with Opus at high effort. Nothing from this channel ever lands in the
@@ -139,11 +141,11 @@ command waits for it to end rather than swapping the microphone underneath it.
 |---|---|
 | `microphoneDeviceId` | The chosen capture endpoint. mumblr never falls back to the Windows default; if the device is gone it shows the picker. |
 | `sttMode` | `Realtime` or `Batch` |
-| `keyterms` | Priority ordered. The head of the list survives the realtime limit of 50. A term carrying `< > { } [ ] \` or more than five words is dropped - ElevenLabs refuses the whole request over one bad term. Past 100 terms every request is billed as at least 20 seconds, and keyterms carry a 20% surcharge. |
+| `keyterms` | Priority ordered. The head of the list survives the realtime limit of 50. A term carrying `< > { } [ ] \` or more than five words is dropped - ElevenLabs refuses the whole request over one bad term. Past 100 terms every batch request is billed as at least 20 seconds, and keyterms carry a 20% surcharge; spoken commands therefore send only the first 100. |
 | `dictionary` | Literal replacements applied to committed text |
 | `hotkeys` | `enabled` (the status bar toggle, off on a fresh install), `toggleRecording`, `copy`, `revertCommand`, `commandHoldKey` |
 | `claude` | `model`, `effort`, `headerPrompt`, allowed/disallowed tools, timeout |
-| `stt` | Model ids, `noVerbatim`, `languageCode` (what the LANG picker chose, unset for auto), `languages` (what it offers), base URL, VAD silence threshold, `keytermsEncoding` |
+| `stt` | Model ids, `noVerbatim`, `languageCode` (what the LANG picker chose, unset for auto), `languages` (what it offers; with a language picked, Realtime also allows the others in it), base URL, VAD silence threshold, `keytermsEncoding` |
 
 Two settings are deliberately not in the file. `ELEVENLABS_API_KEY` (or `XI_API_KEY`) carries the
 transcription key, and `MUMBLR_GITHUB_TOKEN` lets the updater read the release feed of a private

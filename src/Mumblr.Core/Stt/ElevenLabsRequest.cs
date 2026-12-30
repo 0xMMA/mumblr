@@ -35,6 +35,9 @@ internal static class ElevenLabsRequest
         if (!string.IsNullOrWhiteSpace(options.LanguageCode))
             query.Add("language_code=" + Uri.EscapeDataString(options.LanguageCode));
 
+        // Repeated like keyterms. An unknown code is dropped by the server, not refused.
+        query.AddRange(options.SecondaryLanguages.Select(code => "secondary_languages=" + Uri.EscapeDataString(code)));
+
         if (keyterms.Count > 0)
         {
             if (UseJsonArray(options.KeytermsEncoding))

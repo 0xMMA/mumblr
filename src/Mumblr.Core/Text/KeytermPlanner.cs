@@ -1,10 +1,16 @@
 namespace Mumblr.Core.Text;
 
-/// <summary>Per-backend keyterm limits. Batch allows far more terms than realtime.</summary>
+/// <summary>Keyterm limits per backend, and per billing rule. Batch allows far more terms than realtime.</summary>
 public readonly record struct KeytermLimits(int MaxTerms, int MaxTermLength)
 {
     public static readonly KeytermLimits Batch = new(1000, 50);
     public static readonly KeytermLimits Realtime = new(50, 20);
+
+    /// <summary>
+    /// A command is a few seconds of speech, and more than 100 keyterms bill every batch request
+    /// as at least 20 seconds. The head of the list is what a command names most often anyway.
+    /// </summary>
+    public static readonly KeytermLimits CommandClip = Batch with { MaxTerms = 100 };
 }
 
 /// <summary>

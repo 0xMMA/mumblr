@@ -5,13 +5,19 @@ public sealed record SttSessionOptions
 {
     public required string ModelId { get; init; }
 
-    /// <summary>Priority ordered; each backend trims it to its own limit.</summary>
+    /// <summary>Priority ordered; each backend trims it to its own limit, the command clip to fewer still.</summary>
     public IReadOnlyList<string> Keyterms { get; init; } = [];
 
     public bool NoVerbatim { get; init; } = true;
 
     /// <summary>Null means auto-detect.</summary>
     public string? LanguageCode { get; init; }
+
+    /// <summary>
+    /// Other languages allowed besides a picked <see cref="LanguageCode"/>; empty on auto. Realtime
+    /// only - batch has no such parameter and ignores them.
+    /// </summary>
+    public IReadOnlyList<string> SecondaryLanguages { get; init; } = [];
 
     public string BaseUrl { get; init; } = "https://api.elevenlabs.io";
 

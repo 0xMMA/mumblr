@@ -29,6 +29,71 @@ public class SttSessionOptionsFactoryTests
 
         SttSessionOptionsFactory.ForRecording(config, SttMode.Batch).LanguageCode.ShouldBe("de");
     }
+
+    [Fact]
+    public void A_picked_language_keeps_the_rest_of_the_list_as_secondary()
+    {
+        var config = new MumblrConfig();
+        config.Stt.Languages = ["de", "en", "fr"];
+        config.Stt.LanguageCode = "de";
+
+        SttSessionOptionsFactory.ForRecording(config, SttMode.Realtime).SecondaryLanguages.ShouldBe(["en", "fr"]);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("auto")]
+    public void Auto_stays_open_to_every_language(string? code)
+    {
+        // The list is a shipped default nobody may have looked at; auto must not narrow to it.
+        var config = new MumblrConfig();
+        config.Stt.Languages = ["de", "en"];
+        config.Stt.LanguageCode = code;
+
+        SttSessionOptionsFactory.ForRecording(config, SttMode.Realtime).SecondaryLanguages.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Secondary_languages_skip_blanks_auto_duplicates_and_the_primary()
+    {
+        var config = new MumblrConfig();
+        config.Stt.Languages = [" en ", "", "auto", "EN", "De", "fr"];
+        config.Stt.LanguageCode = "de";
+
+        SttSessionOptionsFactory.ForRecording(config, SttMode.Realtime).SecondaryLanguages.ShouldBe(["en", "fr"]);
+    }
+
+    [Fact]
+    public void The_command_clip_sends_at_most_100_keyterms_and_keeps_the_head_of_the_list()
+    {
+        // Over 100 keyterms bills a few seconds of command as 20.
+        var config = new MumblrConfig { Keyterms = [.. Enumerable.Range(0, 300).Select(i => $"term{i}")] };
+
+        var keyterms = SttSessionOptionsFactory.ForCommandClip(config).Keyterms;
+
+        keyterms.Count.ShouldBe(100);
+        keyterms[0].ShouldBe("term0");
+        keyterms[^1].ShouldBe("term99");
+    }
+
+    [Fact]
+    public void A_rejected_term_does_not_cost_the_command_clip_a_slot()
+    {
+        var config = new MumblrConfig { Keyterms = ["bad<term", .. Enumerable.Range(0, 150).Select(i => $"term{i}")] };
+
+        var keyterms = SttSessionOptionsFactory.ForCommandClip(config).Keyterms;
+
+        keyterms.Count.ShouldBe(100);
+        keyterms[0].ShouldBe("term0");
+    }
+
+    [Fact]
+    public void The_dictation_still_gets_the_whole_keyterm_list()
+    {
+        var config = new MumblrConfig { Keyterms = [.. Enumerable.Range(0, 300).Select(i => $"term{i}")] };
+
+        SttSessionOptionsFactory.ForRecording(config, SttMode.Batch).Keyterms.Count.ShouldBe(300);
+    }
 }
 
 public class RealtimeUriTests
@@ -68,6 +133,20 @@ public class RealtimeUriTests
         var uri = ElevenLabsRequest.BuildRealtimeUri(Options() with { LanguageCode = "de" }, []);
 
         uri.Query.ShouldContain("language_code=de");
+    }
+
+    [Fact]
+    public void Sends_secondary_languages_as_repeated_parameters()
+    {
+        var uri = ElevenLabsRequest.BuildRealtimeUri(Options() with { LanguageCode = "de", SecondaryLanguages = ["en", "fr"] }, []);
+
+        uri.Query.ShouldContain("secondary_languages=en&secondary_languages=fr");
+    }
+
+    [Fact]
+    public void Omits_secondary_languages_when_there_are_none()
+    {
+        ElevenLabsRequest.BuildRealtimeUri(Options(), []).Query.ShouldNotContain("secondary_languages");
     }
 
     [Fact]
