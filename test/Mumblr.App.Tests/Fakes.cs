@@ -331,9 +331,19 @@ public sealed class FakeUpdateService : IUpdateService
         return Outcome;
     }
 
-    public bool ApplyAndRestart()
+    public bool OtherWindowsAreOpen { get; set; }
+    public Exception? ApplyFailure { get; set; }
+
+    /// <summary>The folder the restarted window was told to open.</summary>
+    public string? RestartedIn { get; private set; }
+
+    public bool ApplyAndRestart(string targetDirectory)
     {
         ApplyAttempts++;
+        RestartedIn = targetDirectory;
+        if (ApplyFailure is not null)
+            throw ApplyFailure;
+
         Applied = ApplyResult;
         return ApplyResult;
     }

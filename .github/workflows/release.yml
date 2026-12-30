@@ -43,10 +43,9 @@ jobs:
           $suffix = $parsed.Groups['suffix'].Value
 
           # Two channels, and the tag decides which one. Velopack bakes the channel into the
-          # package, and an installed build only ever reads releases.<its own channel>.json - so a
-          # build that lands in the wrong feed is invisible to everyone rather than merely
-          # mislabelled. An unplanned suffix therefore stops here instead of being guessed at.
-          # UpdateService names both channels to switch between them: rename them there as well.
+          # package, and a client reads the feeds it knows by name: its own before 0.4.0, and the two
+          # UpdateService names since. A build that lands in another one is invisible to everyone
+          # rather than merely mislabelled, so an unplanned suffix stops here instead of being guessed at.
           if (-not $suffix) {
             $channel = 'win'
             $pre = 'false'

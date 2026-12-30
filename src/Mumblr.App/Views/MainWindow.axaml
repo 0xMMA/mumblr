@@ -301,8 +301,8 @@
                         IsVisible="{Binding ShowsUpdate}"
                         AutomationProperties.Name="{Binding VersionButtonText}"
                         ToolTip.Tip="{Binding VersionButtonTooltip}">
-                    <!-- A preview's number is long, and the menu says it in full. -->
-                    <TextBlock Text="{Binding VersionButtonText}" MaxWidth="120" TextTrimming="CharacterEllipsis" />
+                    <!-- A pre-release's number is long, and the menu says it in full. -->
+                    <TextBlock Text="{Binding VersionButtonText}" MaxWidth="150" TextTrimming="CharacterEllipsis" />
                 </Button>
                 <Button Name="HistoryButton" Grid.Column="2" Theme="{StaticResource PlainButton}" Classes="small"
                         Classes.on="{Binding IsHistoryOpen}"

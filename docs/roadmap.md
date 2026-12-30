@@ -104,7 +104,7 @@ Work:
 
 Velopack bakes the channel into the installed package: an installed build only ever searches
 `releases.<its channel>.json`. That is why there is no in-app switch. `UpdateOptions.ExplicitChannel`
-and `AllowVersionDowngrade` exist in 1.2.0 and are deliberately not used.
+and `AllowVersionDowngrade` exist in 1.2.0 and are deliberately not used. (Until 0.4.0, which uses both.)
 
 Close with `v0.2.2-beta.1`, the first tag through the routing. Planned as a throwaway; it became
 the real beta of 0.2.2 once step 3 landed in the same window - a broken preview costs no more than

@@ -394,16 +394,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         UpdateActivity.Downloading => $"Downloading {UpdateProgress}%",
         UpdateActivity.Installing => "Restarting\u2026",
         _ => !HasUpdate ? $"Check for updates (v{Version})"
-            : updates.IsWayBack ? $"Go back to {UpdateVersion} and restart"
-            : $"Update to {UpdateVersion} and restart",
+            : updates.IsWayBack ? $"Go back to {UpdateVersion}"
+            : $"Update to {UpdateVersion}",
     };
 
     /// <summary>For the menu, worded like the switch for the hotkeys: what a click does.</summary>
     public string UpdateKindMenuText => GetsPreReleases ? "Switch to stable releases" : "Switch to pre-releases";
 
     public string UpdateKindTooltip => GetsPreReleases
-        ? "Updates include pre-releases. Stable releases only offers the way back to the latest one."
-        : "Updates are stable releases. Pre-releases are newer and less tested, and you can go back.";
+        ? "You are offered pre-releases as well. After switching you get stable releases only, and on a pre-release the way back to the latest one."
+        : "You are offered stable releases. Pre-releases are newer and less tested, and you can switch back.";
 
     private bool GetsPreReleases => config.Updates.PreReleases ?? updates.RunsPreRelease;
 
@@ -419,7 +419,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         UpdateActivity.Downloading => "Downloading the update - it installs when you press the button afterwards",
         UpdateActivity.Installing => "Applying the update and restarting mumblr",
         _ => !HasUpdate ? "Check for updates"
-            : updates.IsWayBack ? $"Install {UpdateVersion}, the latest stable release, over the pre-release you are running"
+            : updates.IsWayBack ? $"Install {UpdateVersion}, the latest stable release, and restart mumblr. Or stay until a newer one is out."
             : $"Install {UpdateVersion} and restart mumblr",
     };
 
@@ -791,11 +791,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            if (updates.OtherWindowsAreOpen)
+            {
+                Warn("Another mumblr window is open, and the update would close it. Close it yourself, then update.");
+                return;
+            }
+
             UpdateActivity = UpdateActivity.Installing;
             InstallUpdate();
             return;
         }
 
+        ClearMessage();
         await CheckAndReportAsync();
     }
 
@@ -813,13 +820,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var preReleases = !GetsPreReleases;
         config.Updates.PreReleases = preReleases;
         RefreshUpdateKind();
+        ClearMessage();
         SaveSetting(c => c.Updates.PreReleases = preReleases);
 
-        // A warning stands, most likely that this was not saved. An update still gets its button.
-        if (IsWarning)
-            await CheckForUpdatesAsync();
-        else
-            await CheckAndReportAsync();
+        await CheckAndReportAsync();
     }
 
     private void RefreshUpdateKind()
@@ -828,16 +832,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(UpdateKindTooltip));
     }
 
+    /// <summary>
+    /// The caller has taken down what was standing before the click. A warning that is up now came with it
+    /// or, minutes into a download, from a recording: newer than the question, and worth more than the
+    /// answer. An update still gets its button.
+    /// </summary>
     private async Task CheckAndReportAsync()
     {
-        Inform("Checking for updates...");
+        if (!IsWarning)
+            Inform("Checking for updates...");
 
-        switch (await CheckForUpdatesAsync())
+        var outcome = await CheckForUpdatesAsync();
+        if (outcome is null || IsWarning)
+            return;
+
+        switch (outcome)
         {
-            case null:
-                break;
             case UpdateService.UpdateCheck.Available when updates.IsWayBack:
-                Inform($"{UpdateVersion} is the latest stable release. Go back to it, or stay until a newer one is out.");
+                Inform($"{UpdateVersion} is the latest stable release.");
                 break;
             case UpdateService.UpdateCheck.Available:
                 Inform($"Update {UpdateVersion} downloaded - press \u201CUpdate\u201D to install it and restart.");
@@ -892,14 +904,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         capture.Stop();
 
-        if (updates.ApplyAndRestart())
-            return;
+        // Unset follows what is running, and that is about to be the stable release that ends the round.
+        // Whoever installed a pre-release has not asked to leave them.
+        if (config.Updates.PreReleases is null && updates.RunsPreRelease)
+        {
+            config.Updates.PreReleases = true;
+            SaveSetting(c => c.Updates.PreReleases = true);
+        }
+
+        var problem = "The downloaded update is gone.";
+        try
+        {
+            if (updates.ApplyAndRestart(TargetDirectory))
+                return;
+        }
+        catch (Exception ex)
+        {
+            problem = $"The update could not be installed: {ex.Message}";
+        }
 
         // Nothing downloaded to apply: a check that failed since dropped what this was holding.
         // Returning quietly here is exactly the button that does nothing when pressed.
         UpdateActivity = UpdateActivity.None;
         UpdateVersion = string.Empty;
-        Warn("The downloaded update is gone. Check for updates again.");
+        Warn($"{AsSentence(problem)} Check for updates again.");
     }
 
     /// <summary>

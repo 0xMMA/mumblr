@@ -207,7 +207,11 @@ in its filename. **Switch to pre-releases** in the `...` menu offers you the new
 get the stable release that ends a round of betas. **Switch to stable releases** offers the way back:
 the latest stable release, even though it is older than the pre-release you are running. You can also
 stay, and get the next stable one when it is out. Until you use the switch, the build you installed
-decides. Your settings are kept either way.
+decides.
+
+Going back to 0.3.2 has two catches: it has no switch, so the next pre-release is a download by hand
+again, and it drops the settings it does not know, which are the wording of the dictation note and this
+switch.
 
 ## What it deliberately is not
 

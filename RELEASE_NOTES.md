@@ -40,6 +40,8 @@ closed it.
 - **Stable or pre-releases, your pick.** The `...` menu switches between them and looks at once. On a
   pre-release, switching to stable offers the way back to the latest stable release. An update is
   installed when you press the button; one that was downloaded used to install itself at the next start.
+  It comes back in the folder you were in, and it no longer closes other mumblr windows under you: it
+  asks you to close them first. Going back to 0.3.2 drops the settings 0.3.2 does not know.
 - **Gone:** the Prompts, Config, reload and refresh buttons, the state badge and the status bar. The
   microphone list is up to date whenever you open it, settings and the switch for the hotkeys are in
   the `...` menu, and a saved settings file is picked up by itself, as before.

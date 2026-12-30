@@ -1,7 +1,9 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Velopack;
+using Velopack.Exceptions;
 using Velopack.Locators;
 using Velopack.Sources;
 
@@ -36,8 +38,12 @@ public interface IUpdateService
     Task<UpdateService.UpdateCheck> CheckAsync(
         bool preReleases, Action<int>? downloadProgress = null, CancellationToken cancellationToken = default);
 
+    /// <summary>Another window of this installation is open. Installing would end it, with what is in it.</summary>
+    bool OtherWindowsAreOpen { get; }
+
     /// <summary>False when there is nothing downloaded to apply, so the caller can say so.</summary>
-    bool ApplyAndRestart();
+    /// <param name="targetDirectory">The folder to come back to. Velopack would start in its own.</param>
+    bool ApplyAndRestart(string targetDirectory);
 }
 
 public sealed class UpdateService : IUpdateService
@@ -146,14 +152,14 @@ public sealed class UpdateService : IUpdateService
                 if (!candidate.IsInstalled)
                     return UpdateCheck.NotInstalled;
 
-                var update = await candidate.CheckForUpdatesAsync().ConfigureAwait(false);
-                cancellationToken.ThrowIfCancellationRequested();
+                // Neither of these takes a token, and a stalled connection holds them for half an hour.
+                var update = await candidate.CheckForUpdatesAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
 
                 if (update is null)
                 {
                     // Null means "nothing newer" and "nothing at all" alike, and those must not sound
                     // the same: with no release to be found, every build would be the latest one.
-                    any = any || await candidate.ChannelHasReleasesAsync().ConfigureAwait(false);
+                    any = any || await candidate.ChannelHasReleasesAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
                     continue;
                 }
 
@@ -164,7 +170,7 @@ public sealed class UpdateService : IUpdateService
             if (from is null || newest is null)
                 return any ? UpdateCheck.UpToDate : UpdateCheck.NoReleases;
 
-            await from.DownloadUpdatesAsync(newest, downloadProgress, cancellationToken).ConfigureAwait(false);
+            await DownloadAsync(from, newest, downloadProgress, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
 
             manager = from;
@@ -177,6 +183,27 @@ public sealed class UpdateService : IUpdateService
             // Offline, rate limited, or a private repository answering 404 to an anonymous client.
             // Never block dictating over an update check - but never claim to be up to date either.
             return UpdateCheck.Failed;
+        }
+    }
+
+    /// <summary>
+    /// Only one process may download at a time, and every open window looks when one of them switches.
+    /// Waiting for the other is not a failure: afterwards the package is there already.
+    /// </summary>
+    private static async Task DownloadAsync(
+        UpdateManager from, UpdateInfo update, Action<int>? progress, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            try
+            {
+                await from.DownloadUpdatesAsync(update, progress, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (AcquireLockFailedException)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 
@@ -194,17 +221,45 @@ public sealed class UpdateService : IUpdateService
         }
     }
 
+    public bool OtherWindowsAreOpen
+    {
+        get
+        {
+            using var self = Process.GetCurrentProcess();
+            var path = Environment.ProcessPath;
+            var found = false;
+
+            foreach (var process in Process.GetProcessesByName(self.ProcessName))
+            {
+                using (process)
+                {
+                    try
+                    {
+                        found |= process.Id != self.Id
+                            && string.Equals(process.MainModule?.FileName, path, StringComparison.OrdinalIgnoreCase);
+                    }
+                    catch (Exception)
+                    {
+                        // Gone in the meantime, or somebody else's.
+                    }
+                }
+            }
+
+            return found;
+        }
+    }
+
     /// <summary>
     /// Applies the downloaded update and restarts. Only call after the buffer was flushed. False
     /// when there is nothing to apply - a check that failed since dropped what there was, and
     /// returning quietly there is indistinguishable from a button that does nothing.
     /// </summary>
-    public bool ApplyAndRestart()
+    public bool ApplyAndRestart(string targetDirectory)
     {
         if (manager is null || pending is null)
             return false;
 
-        manager.ApplyUpdatesAndRestart(pending);
+        manager.ApplyUpdatesAndRestart(pending, [targetDirectory]);
         return true;
     }
 

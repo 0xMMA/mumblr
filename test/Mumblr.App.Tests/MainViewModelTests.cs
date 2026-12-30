@@ -862,7 +862,7 @@ public sealed class MainViewModelTests : IDisposable
         await pressed;
         await PumpAsync();
 
-        viewModel.VersionButtonText.ShouldBe("Update to 0.9.9 and restart");
+        viewModel.VersionButtonText.ShouldBe("Update to 0.9.9");
         viewModel.StatusMessage.ShouldContain("press \u201CUpdate\u201D");
     }
 
@@ -922,7 +922,7 @@ public sealed class MainViewModelTests : IDisposable
         await PumpAsync();
 
         viewModel.HasUpdate.ShouldBeTrue();
-        viewModel.VersionButtonText.ShouldBe("Update to 0.9.9 and restart");
+        viewModel.VersionButtonText.ShouldBe("Update to 0.9.9");
 
         await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
         updates.Applied.ShouldBeTrue();
@@ -971,7 +971,7 @@ public sealed class MainViewModelTests : IDisposable
         updates.AskedForPreReleases.ShouldBe([false, true]);
         configStore.Load().Updates.PreReleases.ShouldBe(true);
         viewModel.UpdateKindMenuText.ShouldBe("Switch to stable releases");
-        viewModel.VersionButtonText.ShouldBe("Update to 0.9.9-beta.1 and restart");
+        viewModel.VersionButtonText.ShouldBe("Update to 0.9.9-beta.1");
 
         // And back, before it was installed: it must not be on offer any more.
         updates.Outcome = UpdateService.UpdateCheck.UpToDate;
@@ -995,7 +995,7 @@ public sealed class MainViewModelTests : IDisposable
 
         await viewModel.SwitchUpdateKindCommand.ExecuteAsync(null);
 
-        viewModel.VersionButtonText.ShouldBe("Go back to 0.3.2 and restart");
+        viewModel.VersionButtonText.ShouldBe("Go back to 0.3.2");
         viewModel.StatusMessage.ShouldContain("latest stable release");
         updates.Applied.ShouldBeFalse();
 
@@ -1026,7 +1026,7 @@ public sealed class MainViewModelTests : IDisposable
 
         updates.AskedForPreReleases[^1].ShouldBeTrue();
         configStore.Load().Updates.PreReleases.ShouldBe(true);
-        viewModel.VersionButtonText.ShouldBe("Update to 0.9.9-beta.2 and restart");
+        viewModel.VersionButtonText.ShouldBe("Update to 0.9.9-beta.2");
         viewModel.UpdateActivity.ShouldBe(UpdateActivity.None);
     }
 
@@ -1042,6 +1042,92 @@ public sealed class MainViewModelTests : IDisposable
         updates.AskedForPreReleases.ShouldBe([false, true]);
         viewModel.IsWarning.ShouldBeTrue();
         viewModel.StatusMessage.ShouldContain("settings file could not be saved");
+    }
+
+    [AvaloniaFact]
+    public async Task A_failed_check_is_forgotten_once_one_got_through()
+    {
+        var viewModel = CreateViewModel();
+        await PumpAsync();
+        updates.Outcome = UpdateService.UpdateCheck.Failed;
+        await viewModel.SwitchUpdateKindCommand.ExecuteAsync(null);
+        viewModel.IsWarning.ShouldBeTrue();
+
+        updates.Outcome = UpdateService.UpdateCheck.UpToDate;
+        await viewModel.SwitchUpdateKindCommand.ExecuteAsync(null);
+
+        viewModel.IsWarning.ShouldBeFalse();
+        viewModel.StatusMessage.ShouldContain("latest build");
+    }
+
+    [AvaloniaFact]
+    public async Task What_goes_wrong_in_a_recording_is_not_covered_by_the_answer_to_a_check()
+    {
+        var viewModel = CreateViewModel();
+        await PumpAsync();
+        updates.Gate = new TaskCompletionSource();
+        updates.Outcome = UpdateService.UpdateCheck.Available;
+        updates.AvailableVersion = "0.9.9";
+        var switching = viewModel.SwitchUpdateKindCommand.ExecuteAsync(null);
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        engines.Last!.Fail(new InvalidOperationException("connection lost"));
+        await PumpAsync();
+
+        updates.Gate.SetResult();
+        await switching;
+
+        viewModel.IsWarning.ShouldBeTrue();
+        viewModel.StatusMessage.ShouldContain("connection lost");
+        viewModel.HasUpdate.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task An_update_comes_back_in_the_same_folder_and_stays_on_pre_releases()
+    {
+        updates.RunsPreRelease = true;
+        updates.Outcome = UpdateService.UpdateCheck.Available;
+        updates.AvailableVersion = "0.9.9";
+        var viewModel = CreateViewModel();
+        await PumpAsync();
+
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+
+        updates.RestartedIn.ShouldBe(viewModel.TargetDirectory);
+        // 0.9.9 is stable, and "follow what is running" would end the pre-releases with it.
+        configStore.Load().Updates.PreReleases.ShouldBe(true);
+    }
+
+    [AvaloniaFact]
+    public async Task An_update_does_not_close_other_windows_under_the_user()
+    {
+        updates.Outcome = UpdateService.UpdateCheck.Available;
+        updates.AvailableVersion = "0.9.9";
+        updates.OtherWindowsAreOpen = true;
+        var viewModel = CreateViewModel();
+        await PumpAsync();
+
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+
+        updates.ApplyAttempts.ShouldBe(0);
+        viewModel.StatusMessage.ShouldContain("Another mumblr window");
+        viewModel.HasUpdate.ShouldBeTrue();
+        viewModel.UpdateActivity.ShouldBe(UpdateActivity.None);
+    }
+
+    [AvaloniaFact]
+    public async Task An_updater_that_does_not_start_is_said_and_lets_go()
+    {
+        updates.Outcome = UpdateService.UpdateCheck.Available;
+        updates.AvailableVersion = "0.9.9";
+        updates.ApplyFailure = new FileNotFoundException("Update.exe is missing");
+        var viewModel = CreateViewModel();
+        await PumpAsync();
+
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+
+        viewModel.IsWarning.ShouldBeTrue();
+        viewModel.StatusMessage.ShouldContain("Update.exe is missing");
+        viewModel.UpdateActivity.ShouldBe(UpdateActivity.None);
     }
 
     [AvaloniaFact]

@@ -79,7 +79,8 @@ public sealed class UpdateConfig
 {
     /// <summary>
     /// Whether updates may be pre-releases. Unset follows what is running: whoever installed a
-    /// pre-release wants the next one, and nobody else is to get one without having asked.
+    /// pre-release wants the next one, and nobody else is to get one without having asked. The first
+    /// update on a pre-release writes it down, or the stable release would end it.
     /// </summary>
     public bool? PreReleases { get; set; }
 }

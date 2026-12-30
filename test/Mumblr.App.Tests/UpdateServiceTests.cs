@@ -1,6 +1,8 @@
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using Mumblr.App.Updates;
 using Velopack;
+using Velopack.Exceptions;
 using Velopack.Locators;
 using Velopack.Logging;
 using Velopack.Sources;
@@ -94,7 +96,34 @@ public sealed class UpdateServiceTests : IDisposable
 
         (await service.CheckAsync(preReleases: false, cancellationToken: Token)).ShouldBe(UpdateService.UpdateCheck.Failed);
         service.AvailableVersion.ShouldBeNull();
-        service.ApplyAndRestart().ShouldBeFalse();
+        service.ApplyAndRestart(root).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Another_window_that_is_downloading_is_waited_for()
+    {
+        feed.Publish(UpdateService.StableChannel, "0.3.2");
+        var service = Running("0.3.1");
+
+        // What Velopack throws while another process holds its lock. The lock itself belongs to the
+        // process, so this one cannot stand in its own way, and the exception has no public constructor.
+        feed.DownloadFailures.Enqueue(
+            (Exception)RuntimeHelpers.GetUninitializedObject(typeof(AcquireLockFailedException)));
+
+        (await service.CheckAsync(preReleases: false, cancellationToken: Token)).ShouldBe(UpdateService.UpdateCheck.Available);
+        service.AvailableVersion.ShouldBe("0.3.2");
+    }
+
+    [Fact]
+    public async Task A_feed_that_does_not_answer_can_be_given_up()
+    {
+        feed.Stalled = new TaskCompletionSource();
+        using var cancellation = new CancellationTokenSource();
+        var checking = Running("0.3.1").CheckAsync(preReleases: false, cancellationToken: cancellation.Token);
+
+        cancellation.Cancel();
+
+        (await checking.WaitAsync(TimeSpan.FromSeconds(5), Token)).ShouldBe(UpdateService.UpdateCheck.Failed);
     }
 
     [Theory]
@@ -112,6 +141,8 @@ public sealed class UpdateServiceTests : IDisposable
         private readonly Dictionary<string, List<VelopackAsset>> channels = [];
 
         public bool Offline { get; set; }
+        public TaskCompletionSource? Stalled { get; set; }
+        public Queue<Exception> DownloadFailures { get; } = [];
 
         public void Publish(string channel, string version)
         {
@@ -133,18 +164,24 @@ public sealed class UpdateServiceTests : IDisposable
 
         private static byte[] Content(string version) => System.Text.Encoding.UTF8.GetBytes($"package {version}");
 
-        public Task<VelopackAssetFeed> GetReleaseFeed(
+        public async Task<VelopackAssetFeed> GetReleaseFeed(
             IVelopackLogger logger, string? appId, string channel, Guid? stagingId = null, VelopackAsset? latestLocalRelease = null)
         {
             if (Offline)
                 throw new HttpRequestException("offline");
 
-            return Task.FromResult(new VelopackAssetFeed { Assets = [.. channels.GetValueOrDefault(channel, [])] });
+            if (Stalled is not null)
+                await Stalled.Task;
+
+            return new VelopackAssetFeed { Assets = [.. channels.GetValueOrDefault(channel, [])] };
         }
 
         public Task DownloadReleaseEntry(
             IVelopackLogger logger, VelopackAsset releaseEntry, string localFile, Action<int> progress, CancellationToken cancelToken = default)
         {
+            if (DownloadFailures.TryDequeue(out var failure))
+                throw failure;
+
             File.WriteAllBytes(localFile, Content(releaseEntry.Version.ToString()));
             return Task.CompletedTask;
         }
