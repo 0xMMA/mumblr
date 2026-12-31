@@ -9,7 +9,7 @@ namespace Mumblr.Demo;
 /// Draws what a headless window does not have: the frame Windows puts around it, and for the clip the terminal
 /// beside it, a pointer and the caption. Everything is measured in the window's own units.
 /// </summary>
-internal sealed class Stage(double scale)
+internal sealed class Stage(double scale, Layout layout)
 {
     public const float CaptionHeight = 32;
 
@@ -53,17 +53,49 @@ internal sealed class Stage(double scale)
         return surface.Snapshot();
     }
 
+    /// <summary>Windows without a frame, one below the other. Windows 11 rounds them all the same.</summary>
+    public SKImage Rows(IReadOnlyList<SKImage> windows)
+    {
+        const float margin = 1, gap = 12;
+        var (width, height) = (windows[0].Width / scale, windows[0].Height / scale);
+        using var surface = Surface(width + 2 * margin, windows.Count * (height + gap) - gap + 2 * margin);
+        for (var i = 0; i < windows.Count; i++)
+            DrawRow(surface.Canvas, windows[i], SKRect.Create(margin, margin + i * (height + gap), width, height));
+
+        return surface.Snapshot();
+    }
+
+    private static void DrawRow(SKCanvas canvas, SKImage window, SKRect place)
+    {
+        var outline = new SKRoundRect(place, 8);
+        canvas.Save();
+        canvas.ClipRoundRect(outline, antialias: true);
+        canvas.DrawImage(window, place);
+        canvas.Restore();
+        using var border = new SKPaint { Color = FrameLine, IsAntialias = true, IsStroke = true, StrokeWidth = 1 };
+        canvas.DrawRoundRect(outline, border);
+    }
+
     private static readonly SKSamplingOptions Smooth = new(SKFilterMode.Linear, SKMipmapMode.Linear);
 
-    public SKImage Scene(SKImage window, string title, Terminal terminal, Pointer pointer, Caption caption)
+    public SKImage Scene(SKImage window, string title, bool isRow, Terminal terminal, Pointer pointer, Caption caption)
     {
-        using var surface = Surface(Layout.Width, Layout.Height);
+        using var surface = Surface(Layout.Width, layout.Height);
         var canvas = surface.Canvas;
-        canvas.DrawImage(desktop ??= Desktop(), SKRect.Create(0, 0, Layout.Width, Layout.Height));
-        DrawWindow(canvas, Layout.Terminal.Left, Layout.Terminal.Top, Layout.Terminal.Width, Layout.Terminal.Height - CaptionHeight, terminal.Title, null, terminal.Active ? 1 : 0.6f,
+        canvas.DrawImage(desktop ??= Desktop(), SKRect.Create(0, 0, Layout.Width, layout.Height));
+        DrawWindow(canvas, layout.Terminal.Left, layout.Terminal.Top, layout.Terminal.Width, layout.Terminal.Height - CaptionHeight, terminal.Title, null, terminal.Active ? 1 : 0.6f,
             inner => DrawTerminal(inner, terminal));
-        DrawWindow(canvas, Layout.Window.Left, Layout.Window.Top, Layout.Window.Width, Layout.Window.Height - CaptionHeight, title, icon, terminal.Active ? 0.6f : 1,
-            inner => inner.DrawImage(window, SKRect.Create(0, 0, Layout.Window.Width, Layout.Window.Height - CaptionHeight)));
+        if (isRow)
+        {
+            Shadow(canvas, layout.Row);
+            DrawRow(canvas, window, layout.Row);
+        }
+        else
+        {
+            Shadow(canvas, layout.Window);
+            DrawWindow(canvas, layout.Window.Left, layout.Window.Top, layout.Window.Width, layout.Window.Height - CaptionHeight, title, icon, terminal.Active ? 0.6f : 1,
+                inner => inner.DrawImage(window, SKRect.Create(0, 0, layout.Window.Width, layout.Window.Height - CaptionHeight)));
+        }
 
         DrawCaption(canvas, caption);
         DrawPointer(canvas, pointer);
@@ -75,12 +107,11 @@ internal sealed class Stage(double scale)
     /// <summary>What never changes, drawn once: the blur takes longer than a frame has.</summary>
     private SKImage Desktop()
     {
-        using var surface = Surface(Layout.Width, Layout.Height);
+        using var surface = Surface(Layout.Width, layout.Height);
         using var wall = new SKPaint();
-        wall.Shader = SKShader.CreateLinearGradient(new(0, 0), new(Layout.Width, Layout.Height), [new(0x3B, 0x4F, 0x66), new(0x22, 0x2C, 0x3A)], SKShaderTileMode.Clamp);
-        surface.Canvas.DrawRect(0, 0, Layout.Width, Layout.Height, wall);
-        Shadow(surface.Canvas, Layout.Terminal);
-        Shadow(surface.Canvas, Layout.Window);
+        wall.Shader = SKShader.CreateLinearGradient(new(0, 0), new(Layout.Width, layout.Height), [new(0x3B, 0x4F, 0x66), new(0x22, 0x2C, 0x3A)], SKShaderTileMode.Clamp);
+        surface.Canvas.DrawRect(0, 0, Layout.Width, layout.Height, wall);
+        Shadow(surface.Canvas, layout.Terminal);
         return surface.Snapshot();
     }
 
@@ -143,7 +174,7 @@ internal sealed class Stage(double scale)
     /// <summary>Nobody's terminal and nobody's agent. It is there to show where the text goes.</summary>
     private void DrawTerminal(SKCanvas canvas, Terminal terminal)
     {
-        var (width, height) = (Layout.Terminal.Width, Layout.Terminal.Height - CaptionHeight);
+        var (width, height) = (layout.Terminal.Width, layout.Terminal.Height - CaptionHeight);
         const float size = 12, row = 16.5f, left = 16;
         using var paint = new SKPaint { Color = new(0x0F, 0x11, 0x15), IsAntialias = true };
         canvas.DrawRect(0, 0, width, height, paint);
@@ -229,7 +260,7 @@ internal sealed class Stage(double scale)
 
         var width = caption.Keys.Sum(key => Cap(key) + gap) + (caption.Keys.Length > 0 ? 5 : 0) + words.MeasureText(caption.Text);
         var x = (Layout.Width - width) / 2;
-        const float middle = Layout.CaptionMiddle;
+        var middle = layout.CaptionMiddle;
         var alpha = (byte)(255 * caption.Opacity);
         using var paint = new SKPaint { IsAntialias = true };
 
@@ -269,11 +300,19 @@ internal sealed class Stage(double scale)
     }
 }
 
-internal static class Layout
+/// <summary>Where things are in a clip.</summary>
+/// <param name="Row">The window in Zen mode.</param>
+internal sealed record Layout(float Height, SKRect Terminal, SKRect Window, SKRect Row = default)
 {
-    public const float Width = 1040, Height = 760, CaptionMiddle = 722;
-    public static readonly SKRect Terminal = SKRect.Create(28, 28, 520, 656);
-    public static readonly SKRect Window = SKRect.Create(572, 28, 440, 656);
+    public const float Width = 1040;
+
+    /// <summary>The window has a place of its own, as it is meant to.</summary>
+    public static readonly Layout Beside = new(760, SKRect.Create(28, 28, 520, 656), SKRect.Create(572, 28, 440, 656));
+
+    /// <summary>The terminal has the whole screen, and whatever is in front covers a part of it.</summary>
+    public static readonly Layout InFront = new(600, SKRect.Create(28, 28, 984, 496), SKRect.Create(556, 50, 440, 456), SKRect.Create(676, 454, 320, 54));
+
+    public float CaptionMiddle => Height - 38;
 }
 
 internal readonly record struct Pointer(float X, float Y, float Click);

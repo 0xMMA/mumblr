@@ -8,7 +8,8 @@
 **Think out loud, get a prompt.**
 
 mumblr writes down what you say, as markdown in the folder you start it from, and lets your own Claude
-Code edit it. A narrow window that stands beside your terminal. Free for Windows (x64).
+Code edit it. Copy it from there, or send it directly to your [herdr](https://herdr.dev). A narrow window
+that stands beside your terminal, or one row in front of it. Free for Windows (x64).
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/demo-still.webp">
@@ -31,6 +32,20 @@ if herdr is installed.</sub>
 
 </details>
 
+<details>
+<summary><b>If your terminal has the whole screen: Zen mode</b></summary>
+<br>
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/demo-zen-still.webp">
+  <img src="docs/assets/demo-zen.webp" alt="mumblr in front of a terminal that fills the screen. One click makes it a single row in the corner. Somebody presses Record there, says two sentences and clicks To herdr: the text is in the terminal and has been sent" />
+</picture>
+
+<sub>The real window, staged; the terminal is a mock-up. Pressing Enter is off until you switch it on in the
+settings.</sub>
+
+</details>
+
 ## What it does
 
 - **Dictate.** Press Record and talk. The text appears while you speak, and German with English technical
@@ -40,10 +55,10 @@ if herdr is installed.</sub>
 - **Get a prompt.** `/prompt` turns thinking out loud into something a coding agent can work with, and lists
   what you left open as questions. `/` also offers your own Claude Code skills and commands.
 - **Hand it over.** **Copy** puts one short line in front, so the agent knows that it was spoken. If you use
-  [herdr](https://herdr.dev), one click on **To herdr** ends the recording, puts the text into the pane you
-  are looking at, also on a machine over SSH, and takes you there. Enter is the only key you press
-  ([more](docs/guide.md#into-herdr)).
-- **Keep it at hand.** The pin holds the window in front of all others.
+  herdr, one click on **To herdr** ends the recording, puts the text into the pane you are looking at, also on
+  a machine over SSH, and takes you there. Enter is the only key you press ([more](docs/guide.md#into-herdr)).
+- **Keep it at hand.** The pin holds the window in front of all others. [Zen mode](docs/guide.md#zen-mode) makes
+  it one row with the two buttons you need, and if you like, that one click sends your words off, too.
 
 ## Install
 
@@ -67,7 +82,7 @@ updates. No telemetry.
 
 ## Documentation
 
-- [Guide](docs/guide.md): the window, dictating, editing, skills, herdr, and what mumblr deliberately is not
+- [Guide](docs/guide.md): the window, Zen mode, dictating, editing, skills, herdr, and what mumblr deliberately is not
 - [Settings](docs/settings.md): keyterms, dictionary, models, hotkeys, updates and pre-releases
 - [Changelog](CHANGELOG.md)
 

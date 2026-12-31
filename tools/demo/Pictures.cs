@@ -7,10 +7,12 @@ internal sealed class Pictures(Sample sample, string output)
 
     public async Task TakeAsync()
     {
-        using (var recorder = OnStage = new Recorder(sample, output, scale: 1.5, height: Layout.Window.Height - Stage.CaptionHeight))
+        using (var recorder = OnStage = new Recorder(sample, output, scale: 1.5))
             await recorder.ClipAsync(Path.Combine(output, "clip"));
-        using (var recorder = OnStage = new Recorder(sample, output, scale: 1.5, height: Layout.Window.Height - Stage.CaptionHeight, herdr: true, pinned: true))
+        using (var recorder = OnStage = new Recorder(sample, output, scale: 1.5, herdr: true, pinned: true))
             await recorder.HerdrClipAsync(Path.Combine(output, "herdr-clip"));
+        using (var recorder = OnStage = new Recorder(sample, output, scale: 1.5, herdr: true, pressesEnter: true, layout: Layout.InFront))
+            await recorder.ZenClipAsync(Path.Combine(output, "zen-clip"));
         OnStage = null;
 
         using (var recorder = new Recorder(sample, output, scale: 2, height: 600))
@@ -43,6 +45,13 @@ internal sealed class Pictures(Sample sample, string output)
             await recorder.SettleAsync();
             await recorder.ViewModel.ToggleRecordingCommand.ExecuteAsync(null);
             await recorder.StillAsync(Path.Combine(output, "herdr.png"));
+        }
+
+        using (var recorder = new Recorder(sample, output, scale: 2, height: 420, herdr: true))
+        {
+            await recorder.SettleAsync();
+            await recorder.SettingsAsync(Path.Combine(output, "settings.png"), height: 640);
+            await recorder.RowsAsync(Path.Combine(output, "zen.png"));
         }
     }
 }

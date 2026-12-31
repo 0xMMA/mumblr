@@ -5,8 +5,8 @@ import sys
 
 from PIL import Image
 
-STILLS = ("recording", "edited", "herdr")
-CLIPS = {"clip": "demo", "herdr-clip": "demo-herdr"}
+STILLS = ("recording", "edited", "herdr", "settings", "zen")
+CLIPS = {"clip": "demo", "herdr-clip": "demo-herdr", "zen-clip": "demo-zen"}
 
 
 def still(source: pathlib.Path, target: pathlib.Path) -> None:

@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Mumblr.App.Hotkeys;
 using Mumblr.App.ViewModels;
@@ -22,11 +23,16 @@ internal sealed class Recorder : IDisposable
     private readonly string root;
     private readonly Random random = new(3);
     private readonly Sample sample;
-    private readonly LevelTrace trace;
+    private readonly LevelTrace[] traces;
 
-    public Recorder(Sample sample, string output, double scale, double height, bool herdr = false, bool pinned = false)
+    private readonly Layout layout;
+
+    /// <param name="height">Of the content; in a clip the layout has it.</param>
+    public Recorder(
+        Sample sample, string output, double scale, double? height = null, bool herdr = false, bool pinned = false, bool pressesEnter = false, Layout? layout = null)
     {
         this.sample = sample;
+        this.layout = layout ??= Layout.Beside;
         // In there and not in the temp folder: whoever clears the one up has the other gone too.
         root = Path.Combine(output, Path.GetRandomFileName());
         var workspace = Path.Combine(root, "web-shop");
@@ -35,19 +41,22 @@ internal sealed class Recorder : IDisposable
         var config = store.Load();
         config.MicrophoneDeviceId = "1";
         config.AlwaysOnTop = pinned;
+        config.Zen.PressEnter = pressesEnter;
         store.Save(config);
 
         Claude = new(sample);
-        Stage = new(scale);
-        Window = new() { Width = Layout.Window.Width, Height = height };
+        Stage = new(scale, layout);
+        Window = new() { Width = layout.Window.Width, Height = height ?? layout.Window.Height - Stage.CaptionHeight };
         ViewModel = new(workspace, Window, store, new Microphones(), new Capture(), new NullHotkeyService(), Claude, Speech, new NoUpdates(),
             // Examples, never the skills of whoever runs this: the menu is in the picture.
             skills: new SkillCatalog(sample.ClaudeDirectory), fileWatcherFactory: (_, _, _) => new NoWatcher(), herdr: Herdr = new Herdr(herdr));
         Window.DataContext = ViewModel;
+        // Without a display they open inside the window and take the click that was meant for the button below.
+        Window.Styles.Add(new Style(any => any.Is<Control>()) { Setters = { new Setter(ToolTip.ServiceEnabledProperty, false) } });
         Window.Show();
         Window.SetRenderScaling(scale);
         ViewModel.Initialize();
-        trace = Window.FindControl<LevelTrace>("Trace")!;
+        traces = [Window.FindControl<LevelTrace>("Trace")!, Window.FindControl<LevelTrace>("ZenTrace")!];
     }
 
     public Stage Stage { get; }
@@ -83,13 +92,48 @@ internal sealed class Recorder : IDisposable
         Save(still, path);
     }
 
+    /// <summary>The settings, with the frame Windows gives them.</summary>
+    public async Task SettingsAsync(string path, double height)
+    {
+        var settings = Window.ShowSettings()!;
+        settings.Height = height;
+        settings.SetRenderScaling(2);
+        await SettleAsync();
+        using var window = Stage.Pixels(settings.CaptureRenderedFrame()!);
+        using var still = Stage.Still(window, settings.Title!);
+        Save(still, path);
+        settings.Close();
+    }
+
+    /// <summary>Zen mode before a take and during one. It has no frame to draw.</summary>
+    public async Task RowsAsync(string path)
+    {
+        ViewModel.IsZen = true;
+        await SettleAsync();
+        using var idle = Stage.Pixels(Window.CaptureRenderedFrame()!);
+        await ViewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        await SettleAsync();
+        // The last quarter of a second is all there is room for.
+        foreach (var level in new[] { 0.06, 0.4, 0.16, 0.62 })
+            foreach (var trace in traces)
+                trace.Push(level);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        using var recording = Stage.Pixels(Window.CaptureRenderedFrame()!);
+        using var rows = Stage.Rows([idle, recording]);
+        Save(rows, path);
+        await ViewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        ViewModel.IsZen = false;
+    }
+
     public void Voice(int levels)
     {
         for (var i = 0; i < levels; i++)
         {
             if (heard++ % 9 == 0)
                 loudness = random.NextDouble() < 0.25 ? 0.01 : 0.15 + random.NextDouble() * 0.6;
-            trace.Push(loudness * (0.35 + 0.65 * random.NextDouble()));
+            var level = loudness * (0.35 + 0.65 * random.NextDouble());
+            foreach (var trace in traces)
+                trace.Push(level);
         }
     }
 
@@ -203,6 +247,48 @@ internal sealed class Recorder : IDisposable
         await CutAsync();
     }
 
+    /// <summary>
+    /// A terminal over the whole screen, and mumblr in front of it as one row. The words are in the caption, because
+    /// nowhere else are they to be seen.
+    /// </summary>
+    public async Task ZenClipAsync(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        (terminal, answer) = ("herdr", "Running the migration test ...");
+        ViewModel.ShowHerdr = _ => terminalIsActive = true;
+        await ViewModel.HerdrSearch;
+        await SettleAsync();
+        reel = directory;
+
+        await WaitAsync(700);
+        Say([], "Zen mode: one row in front of everything");
+        await WaitAsync(500);
+        await ClickAsync("ZenButton", 700);
+        await WaitAsync(1300);
+
+        await ClickAsync("ZenRecordButton");
+        speaking = true;
+        await WaitAsync(250);
+        // The second sentence is wider than the picture.
+        var comma = Errand[1].IndexOf(',') + 1;
+        string[] parts = [Errand[0], Errand[1][..comma], Errand[1][comma..].TrimStart()];
+        foreach (var part in parts)
+        {
+            Say([], $"\u201C{part}\u201D");
+            await SpeakAsync(part);
+            await WaitAsync(250);
+        }
+
+        Say([], "One click: stop, send, and Enter if you want");
+        await ClickAsync("ZenHerdrButton", 600);
+        speaking = false;
+        pasted = Herdr.Pasted ?? throw new InvalidOperationException("Nothing has arrived in herdr.");
+        await WaitAsync(500);
+        sent = Herdr.Entered ? true : throw new InvalidOperationException("Enter has not been pressed.");
+        await WaitAsync(3200);
+        await CutAsync();
+    }
+
     public static readonly string[] Errand =
     [
         "The build is green again.",
@@ -256,7 +342,7 @@ internal sealed class Recorder : IDisposable
 
         var at = Now;
         using var window = Stage.Pixels(Window.CaptureRenderedFrame()!);
-        var picture = Stage.Scene(window, Window.Title!, new(terminal, pasted, answer, terminalIsActive, sent, at % 1.06 < 0.53),
+        var picture = Stage.Scene(window, Window.Title!, ViewModel.IsZen, new(terminal, pasted, answer, terminalIsActive, sent, at % 1.06 < 0.53),
             pointer with { Click = (float)((at - clickedAt) / 0.4) },
             caption with { Opacity = (float)Math.Clamp((at - captionSince) / 0.18, 0, 1) });
         var name = $"{frames.Count:0000}.png";
@@ -297,11 +383,14 @@ internal sealed class Recorder : IDisposable
         await WaitAsync(120);
     }
 
+    /// <summary>Where the content of the window begins in the picture.</summary>
+    private SKPoint Origin => ViewModel.IsZen ? layout.Row.Location : new(layout.Window.Left, layout.Window.Top + Stage.CaptionHeight);
+
     private async Task ClickAsync(string control, int milliseconds = 550)
     {
         var target = Window.FindControl<Control>(control) ?? throw new InvalidOperationException($"There is no {control} any more.");
         var middle = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), Window)!.Value;
-        await GlideAsync(Layout.Window.Left + (float)middle.X, Layout.Window.Top + Stage.CaptionHeight + (float)middle.Y, milliseconds);
+        await GlideAsync(Origin.X + (float)middle.X, Origin.Y + (float)middle.Y, milliseconds);
         await WaitAsync(90);
         clickedAt = Now;
         Window.MouseDown(middle, MouseButton.Left);
@@ -318,7 +407,7 @@ internal sealed class Recorder : IDisposable
             t = Math.Min(1, (Now - start) * 1000 / milliseconds);
             var eased = (float)(t < 0.5 ? 2 * t * t : 1 - Math.Pow(-2 * t + 2, 2) / 2);
             pointer = new(from.X + (x - from.X) * eased, from.Y + (y - from.Y) * eased, 0);
-            Window.MouseMove(new Point(pointer.X - Layout.Window.Left, pointer.Y - Layout.Window.Top - Stage.CaptionHeight));
+            Window.MouseMove(new Point(pointer.X - Origin.X, pointer.Y - Origin.Y));
         }
     }
 }
