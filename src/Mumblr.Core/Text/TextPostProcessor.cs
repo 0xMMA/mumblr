@@ -19,6 +19,9 @@ public sealed class TextPostProcessor
     /// <summary>With an s, a shorter one is too often a word of its own: Klau and Klaus, bi and bis.</summary>
     private const int ShortestWithAnS = 5;
 
+    /// <summary>The same for a name that was heard as several words: "Hör das" is not a form of "hör da".</summary>
+    private const int ShortestLastWordWithAnS = 4;
+
     private readonly List<(Regex Pattern, string Replacement)> rules;
 
     /// <summary>What has an entry of its own, or is what another entry makes. Neither is a form of something else.</summary>
@@ -35,7 +38,7 @@ public sealed class TextPostProcessor
 
         rules = entries.Select(entry => (BuildPattern(entry.Term, entry.Replacement), entry.Replacement)).ToList();
         known = entries
-            .SelectMany(entry => entry.Replacement.Split(' ').Append(entry.Replacement).Append(entry.Term))
+            .SelectMany(entry => entry.Replacement.Split(' ', '-').Append(entry.Replacement).Append(entry.Term))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -74,18 +77,23 @@ public sealed class TextPostProcessor
         var escaped = Regex.Escape(term).Replace(@"\ ", "(?<between>[ -])");
         var prefix = char.IsLetterOrDigit(term[0]) ? @"\b" : string.Empty;
         var suffix = char.IsLetterOrDigit(term[^1]) ? @"\b" : string.Empty;
-        var s = term.Length >= ShortestWithAnS && EndsOpen(term) && EndsOpen(replacement) ? "(?<s>s?)" : string.Empty;
+        var s = TakesAnS(term, replacement) ? "(?<s>s?)" : string.Empty;
         return new Regex(prefix + escaped + s + suffix, RegexOptions.IgnoreCase | RegexOptions.Compiled);
     }
 
     /// <summary>
     /// "Bridork" has a "Bridorks". A word that is only taken out has none, or its s would be left standing, and
-    /// neither has one that ends in that sound already.
+    /// neither has one that ends in that sound already, or a Branch, which has Branches.
     /// </summary>
+    private static bool TakesAnS(string term, string replacement) =>
+        term.Length >= ShortestWithAnS && term.Length - term.LastIndexOf(' ') > ShortestLastWordWithAnS
+        && EndsOpen(term) && EndsOpen(replacement)
+        && !replacement.EndsWith("ch", StringComparison.OrdinalIgnoreCase) && !replacement.EndsWith("sh", StringComparison.OrdinalIgnoreCase);
+
     private static bool EndsOpen(string word) =>
         word.Length > 0 && char.IsLetter(word[^1]) && char.ToLowerInvariant(word[^1]) is not ('s' or '\u00DF' or 'x' or 'z');
 
     /// <summary>Not a line break, and not nothing: either would leave half a word behind.</summary>
     private static bool CanBeJoined(string replacement) =>
-        replacement.Length > 0 && replacement[0] is not (' ' or '-') && char.IsLetterOrDigit(replacement[^1]) && !replacement.Contains('\n');
+        replacement.Length > 0 && replacement[0] is not (' ' or '-') && replacement[^1] != ' ' && !replacement.Contains('\n');
 }

@@ -70,6 +70,11 @@ public class TextPostProcessorTests
         ["grandmar"] = "Grandma\u00DF",
         ["jatz"] = "Jazz",
         ["sabine"] = "Quarz",
+        ["pyton"] = "Python",
+        ["c sharp"] = "C#",
+        ["auf gabe"] = "- Aufgabe",
+        ["leer stelle"] = "Leerstelle ",
+        ["zwei zeilen"] = "Zwei\nZeilen",
     });
 
     [Theory]
@@ -77,6 +82,8 @@ public class TextPostProcessorTests
     [InlineData("BRIDOGS", "Bridorks")]
     [InlineData("bridog's", "Bridork's")]
     [InlineData("die Cloud Codes", "die Claude Codes")]
+    [InlineData("das Cloud-Codes-Fenster", "das Claude-Codes-Fenster")]
+    [InlineData("Pytons Zen", "Pythons Zen")]
     [InlineData("das Fenster des Hörders.", "das Fenster des Herdrs.")]
     public void A_name_keeps_its_s(string heard, string meant) => Names.Apply(heard).ShouldBe(meant);
 
@@ -98,6 +105,10 @@ public class TextPostProcessorTests
     [InlineData("Visual-Studio-Code-Fenster", "VS-Code-Fenster")]
     [InlineData("Visual-Studio Code", "Visual-Studio Code")]
     [InlineData("Dot-Net-Projekt", ".NET-Projekt")]
+    [InlineData("C-Sharp-Projekt", "C#-Projekt")]
+    [InlineData("Auf-Gabe-Liste", "Auf-Gabe-Liste")]
+    [InlineData("Leer-Stelle-Taste", "Leer-Stelle-Taste")]
+    [InlineData("Zwei-Zeilen-Text", "Zwei-Zeilen-Text")]
     public void The_hyphens_stay_as_they_were_heard(string heard, string meant) => Names.Apply(heard).ShouldBe(meant);
 
     [Theory]
@@ -122,6 +133,9 @@ public class TextPostProcessorTests
     [InlineData("Klaus hat angerufen")]
     [InlineData("Wir nehmen Postgres")]
     [InlineData("Windows und GitHub Actions")]
+    [InlineData("Postgres-Server, Windows-Terminal, Kubernetes-Actions")]
+    [InlineData("Hör das bitte an. Ja was machen wir? Der Clou des Ganzen. Gut habs gesehen")]
+    [InlineData("zwei Branches, drei Crashes")]
     public void What_was_right_stays_as_it_is(string text) => new TextPostProcessor(new Dictionary<string, string>
     {
         ["cloud code"] = "Claude Code",
@@ -148,7 +162,26 @@ public class TextPostProcessorTests
         ["window"] = "Fenster",
         ["get hub actions"] = "GitHub Actions",
         ["action"] = "Aktion",
+        ["windos terminal"] = "Windows-Terminal",
+        ["hör da"] = "herdr",
+        ["ja wa"] = "Java",
+        ["clou de"] = "Claude",
+        ["gut hab"] = "GitHub",
+        ["branche"] = "Branch",
+        ["crashe"] = "Crash",
     }).Apply(text).ShouldBe(text);
+
+    [Fact]
+    public void What_an_entry_makes_is_no_form_of_another()
+    {
+        var processor = new TextPostProcessor(new Dictionary<string, string>
+        {
+            ["windos terminal"] = "Windows-Terminal",
+            ["window"] = "Fenster",
+        });
+
+        processor.Apply("im Windos Terminal").ShouldBe("im Windows-Terminal");
+    }
 
     [Fact]
     public void An_entry_of_its_own_comes_first()
@@ -156,11 +189,11 @@ public class TextPostProcessorTests
         var processor = new TextPostProcessor(new Dictionary<string, string>
         {
             ["cloud code"] = "Claude Code",
-            ["cloud-code"] = "cloud-code",
+            ["cloud-code"] = "Claude CLI",
             ["bridog"] = "Bridork",
             ["bridogs"] = "Die Bridorks",
         });
 
-        processor.Apply("Cloud-Code und Bridogs").ShouldBe("cloud-code und Die Bridorks");
+        processor.Apply("Cloud-Code und Bridogs").ShouldBe("Claude CLI und Die Bridorks");
     }
 }
