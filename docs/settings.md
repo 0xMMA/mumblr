@@ -40,7 +40,7 @@ the microphone underneath it.
 | `microphoneDeviceId` | The chosen capture endpoint. mumblr never falls back to the Windows default; if the device is gone it asks. |
 | `sttMode` | `Realtime` or `Batch` |
 | `keyterms` | Priority ordered. The head of the list survives the realtime limit of 100 terms and 1000 characters in all. A term carrying `< > { } [ ] \` or more than five words is dropped - ElevenLabs refuses the whole request over one bad term. Past 100 terms every batch request is billed as at least 20 seconds, and keyterms carry a 20% surcharge; spoken commands therefore send only the first 100. |
-| `dictionary` | Replacements applied to committed text, whole words only, in whatever case. An s at the end stays (`bridog` also finds "Bridogs"), and a space in an entry also finds a hyphen ("Cloud-Code-Fenster"). An empty right side takes the word out |
+| `dictionary` | Replacements applied to committed text, in whatever case and not in the middle of a word. An empty right side takes the word out. Two forms of a name are found as well, if it begins with a capital: with an s at the end ("Bridogs" for `bridog`, from five letters on, unless one of the two sides ends in s, ß, x or z), and with hyphens for the spaces ("Cloud-Code-Fenster" for `cloud code`). An entry of its own for such a form comes first; `postgres` -> `Postgres` keeps it away from `postgre` |
 | `copy` | `speechToTextNote` (the **Dictation note** checkbox), `note` (your own wording for the line) |
 | `hotkeys` | `enabled` (switched in the `...` menu, off on a fresh install), `toggleRecording`, `copy`, `revertCommand` (undo), `commandHoldKey` |
 | `claude` | `model`, `effort`, `headerPrompt`, allowed/disallowed tools, timeout |

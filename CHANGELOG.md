@@ -5,9 +5,10 @@ release.
 
 ## 0.5.1
 
-- **Replacements know a word with an s and with hyphens.** With `bridog` -> `Bridork`, "Bridogs" becomes
-  "Bridorks", and with `cloud code` -> `Claude Code`, "Cloud-Code-Fenster" becomes "Claude-Code-Fenster". A
-  compound in one word needs an entry of its own.
+- **Replacements also find a name with an s and with hyphens.** With `bridog` -> `Bridork`, "Bridogs" becomes
+  "Bridorks", and with `cloud code` -> `Claude Code`, "Cloud-Code-Fenster" becomes "Claude-Code-Fenster". This
+  goes for the entries you have already, and only where the word begins with a capital. If it takes something for
+  a name that is none, give that word an entry of its own. A compound in one word needs one, too.
 - **mumblr is a keyterm on a fresh install,** so that it understands its own name. An existing settings file
   keeps its own list; add it under **Settings**, **Words** if you say the word.
 

@@ -33,11 +33,11 @@ public class TextPostProcessorTests
     {
         var processor = new TextPostProcessor(new Dictionary<string, string>
         {
-            ["code"] = "Code",
-            ["clod code"] = "Claude Code",
+            ["code"] = "Kode",
+            ["clod code"] = "Claude C",
         });
 
-        processor.Apply("clod code").ShouldBe("Claude Code");
+        processor.Apply("clod code").ShouldBe("Claude C");
     }
 
     [Fact]
@@ -58,17 +58,18 @@ public class TextPostProcessorTests
 
     private static readonly TextPostProcessor Names = new(new Dictionary<string, string>
     {
-        ["bridog"] = "Bridork",
+        [" bridog "] = "Bridork",
         ["hörder"] = "Herdr",
         ["cloud code"] = "Claude Code",
-        ["dotnet"] = ".NET",
+        ["visual studio code"] = "VS Code",
+        ["dot net"] = ".NET",
         ["cuber netes"] = "K8s",
-        ["fuchs"] = "Fox",
-        ["\u00E4hm"] = "",
-        ["neue zeile"] = "\n",
-        ["link"] = "Link",
-        ["links"] = "links",
-        ["front-end"] = "Frontend",
+        ["kumulus"] = "Cumulo",
+        ["zirrus"] = "Cirrus",
+        ["latek"] = "LaTeX",
+        ["grandmar"] = "Grandma\u00DF",
+        ["jatz"] = "Jazz",
+        ["sabine"] = "Quarz",
     });
 
     [Theory]
@@ -76,29 +77,90 @@ public class TextPostProcessorTests
     [InlineData("BRIDOGS", "Bridorks")]
     [InlineData("bridog's", "Bridork's")]
     [InlineData("die Cloud Codes", "die Claude Codes")]
+    [InlineData("das Fenster des Hörders.", "das Fenster des Herdrs.")]
     public void A_name_keeps_its_s(string heard, string meant) => Names.Apply(heard).ShouldBe(meant);
 
     [Theory]
-    [InlineData("cuber netess", "cuber netess")] // K8ss
-    [InlineData("fuchss", "fuchss")]
-    [InlineData("\u00E4hms", "\u00E4hms")] // would leave the s
-    [InlineData("neue zeiles", "neue zeiles")]
-    [InlineData("links davon ein link", "links davon ein Link")] // has an entry of its own
-    public void Not_every_word_has_one(string heard, string meant) => Names.Apply(heard).ShouldBe(meant);
+    [InlineData("Kumuluss")]
+    [InlineData("Cuber Netess")]
+    [InlineData("Lateks")]
+    [InlineData("Grandmars")]
+    [InlineData("Sabines")]
+    public void What_ends_in_an_s_gets_no_other(string heard) => Names.Apply(heard).ShouldBe(heard);
 
     [Theory]
     [InlineData("das Hörder-Fenster", "das Herdr-Fenster")]
     [InlineData("das Cloud-Code-Fenster", "das Claude-Code-Fenster")]
     [InlineData("mein Test-Cloud-Code", "mein Test-Claude-Code")]
-    [InlineData("in Cloud-Code, dann", "in Claude Code, dann")]
-    [InlineData("in Cloud-Code - dann", "in Claude Code - dann")]
+    [InlineData("Cloud-Code- und Codex-Fenster", "Claude-Code- und Codex-Fenster")]
+    [InlineData("in Cloud-Code, dann", "in Claude-Code, dann")]
     [InlineData("in Cloud Code dann", "in Claude Code dann")]
-    [InlineData("front end", "front end")] // written with a hyphen, so that is what is meant
-    public void A_hyphen_is_no_other_word(string heard, string meant) => Names.Apply(heard).ShouldBe(meant);
+    [InlineData("Visual-Studio-Code-Fenster", "VS-Code-Fenster")]
+    [InlineData("Visual-Studio Code", "Visual-Studio Code")]
+    [InlineData("Dot-Net-Projekt", ".NET-Projekt")]
+    public void The_hyphens_stay_as_they_were_heard(string heard, string meant) => Names.Apply(heard).ShouldBe(meant);
 
     [Theory]
     [InlineData("Hörderfenster")]
     [InlineData("Bridogsfenster")]
     [InlineData("Unbridog")]
     public void A_compound_in_one_word_is_left_alone(string heard) => Names.Apply(heard).ShouldBe(heard);
+
+    /// <summary>A list like people have one, and what was right before the two forms were known.</summary>
+    [Theory]
+    [InlineData("info@cloud-code.de und cloud-code.md")]
+    [InlineData("docker-compose up mit docker-compose.yml, Docker-Compose.yml")]
+    [InlineData("dotnet build --no-build")]
+    [InlineData("feat/vertical-slice")]
+    [InlineData("End-to-End-Test, ganz End-to-End")]
+    [InlineData("4-5 Stunden am 2026-1-1")]
+    [InlineData("die Neue-Zeile-Taste")]
+    [InlineData("ein Wie-Gesagt-Satz")]
+    [InlineData("Visual-Studio- und Rider-Fenster")]
+    [InlineData("links davon, teils falls abends")]
+    [InlineData("Bis Freitag, besser als ich. Das ist es. Its a test.")]
+    [InlineData("Klaus hat angerufen")]
+    [InlineData("Wir nehmen Postgres")]
+    [InlineData("Windows und GitHub Actions")]
+    public void What_was_right_stays_as_it_is(string text) => new TextPostProcessor(new Dictionary<string, string>
+    {
+        ["cloud code"] = "Claude Code",
+        ["docker compose"] = "Docker Compose",
+        ["no build"] = "No Build",
+        ["vertical slice"] = "Vertical Slice",
+        ["end to end"] = "End to End",
+        ["4 5"] = "4.5",
+        ["1 1"] = "1:1",
+        ["neue zeile"] = "\n",
+        ["wie gesagt"] = "",
+        ["visual studio"] = "Visual Studio",
+        ["link"] = "Link",
+        ["teil"] = "Teil",
+        ["abend"] = "Abend",
+        ["bi"] = "BI",
+        ["al"] = "AL",
+        ["da"] = "DA",
+        ["it"] = "IT",
+        ["klau"] = "Claude",
+        ["postgre"] = "PostgreSQL",
+        ["postgres"] = "Postgres",
+        ["windos"] = "Windows",
+        ["window"] = "Fenster",
+        ["get hub actions"] = "GitHub Actions",
+        ["action"] = "Aktion",
+    }).Apply(text).ShouldBe(text);
+
+    [Fact]
+    public void An_entry_of_its_own_comes_first()
+    {
+        var processor = new TextPostProcessor(new Dictionary<string, string>
+        {
+            ["cloud code"] = "Claude Code",
+            ["cloud-code"] = "cloud-code",
+            ["bridog"] = "Bridork",
+            ["bridogs"] = "Die Bridorks",
+        });
+
+        processor.Apply("Cloud-Code und Bridogs").ShouldBe("cloud-code und Die Bridorks");
+    }
 }
