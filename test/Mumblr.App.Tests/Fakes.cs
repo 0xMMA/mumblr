@@ -446,6 +446,9 @@ public sealed class FakeHerdr : Mumblr.Core.Herdr.IHerdr
     public List<Mumblr.Core.Herdr.HerdrTarget> Found { get; } = [];
     public List<Mumblr.Core.Herdr.HerdrTarget?> Targets { get; } = [];
 
+    /// <summary>Whether Enter was asked for, paste by paste.</summary>
+    public List<bool> Entered { get; } = [];
+
     public async Task<Mumblr.Core.Herdr.HerdrTarget> FindTargetAsync(CancellationToken cancellationToken = default)
     {
         Found.Add(new());
@@ -456,9 +459,10 @@ public sealed class FakeHerdr : Mumblr.Core.Herdr.IHerdr
         return found;
     }
 
-    public async Task<Mumblr.Core.Herdr.HerdrResult> PasteAsync(string text, Mumblr.Core.Herdr.HerdrTarget? target = null, CancellationToken cancellationToken = default)
+    public async Task<Mumblr.Core.Herdr.HerdrResult> PasteAsync(string text, Mumblr.Core.Herdr.HerdrTarget? target = null, bool pressEnter = false, CancellationToken cancellationToken = default)
     {
         Targets.Add(target);
+        Entered.Add(pressEnter);
         if (Gate is not null)
             await Gate.Task;
 

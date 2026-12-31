@@ -10,9 +10,25 @@ Two settings are deliberately not in the settings file. `ELEVENLABS_API_KEY` (or
 the transcription key, and `MUMBLR_GITHUB_TOKEN` lets the updater read the release feed of a private
 repository. Both come from the environment only, never from config and never from the repo.
 
+## The window
+
+**Settings** in the `...` menu. There is nothing to confirm: a tick or a choice counts at once, a text when you
+go on to the next field or close the window.
+
+<img src="assets/settings.png" width="400" alt="The settings, open at Words: a list of keyterms, and below it a table with what speech-to-text writes and what you mean." />
+
+- **Words** - *Keyterms* are names and terms you say, spelled the way you want them. mumblr sends them along with
+  the audio, so that they are heard in the first place. *Replacements* are for what comes out wrong all the
+  same: on the left what it writes, on the right what you mean.
+- **Dictation** - the languages the picker offers, whether filler words stay, and the line that goes in front of
+  the text when it leaves the window.
+- **Zen mode** - whether **To herdr** presses Enter there ([more](guide.md#zen-mode)).
+- **Hotkeys** - on or off, and which keys.
+- **Claude** - the model and the effort for the edits.
+
 ## The settings file
 
-Everything else lives in `%APPDATA%\mumblr\config.json` (**Settings file** in the `...` menu opens it;
+All of that and a few more live in `%APPDATA%\mumblr\config.json` (**Open the file** in the settings;
 save it and mumblr follows). A file that cannot be read is never written over: mumblr says so, carries
 on without it, and picks it up once you have fixed it. One file, shared by every window: `mumblr .` is
 meant to be run per repo folder, and a setting changed in one window reaches the others by itself. A
@@ -28,6 +44,7 @@ the microphone underneath it.
 | `copy` | `speechToTextNote` (the **Dictation note** checkbox), `note` (your own wording for the line) |
 | `hotkeys` | `enabled` (switched in the `...` menu, off on a fresh install), `toggleRecording`, `copy`, `revertCommand` (undo), `commandHoldKey` |
 | `claude` | `model`, `effort`, `headerPrompt`, allowed/disallowed tools, timeout |
+| `zen` | `pressEnter` (off unless you switch it on): **To herdr** presses Enter as well, in Zen mode |
 | `alwaysOnTop` | The pin. Read when a window opens. |
 | `updates` | `preReleases` (switched in the `...` menu; unset follows the build you installed) |
 | `stt` | `realtimeModel` and `batchModel` (unset for the ones mumblr ships with; `scribe_v2_realtime` and `scribe_v2` are the older ones), `noVerbatim`, `languageCode` (what the language picker chose, unset for any language), `languages` (what it offers; with a language picked, Realtime also allows the others in it), base URL, VAD silence threshold, `keytermsEncoding` |

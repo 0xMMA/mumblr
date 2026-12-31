@@ -3,6 +3,19 @@
 What changed for somebody who uses mumblr, newest first. The section of a version is the text of its
 release.
 
+## 0.5.0
+
+- **Zen mode.** The button beside the pin makes the window one row: **Record** and **To herdr**, no title bar,
+  in front of everything else. It starts in the corner at the bottom right, you can drag it anywhere, and it
+  comes back to that place, also after a restart. The arrows at its end bring the whole window back. Without
+  herdr there is **Copy** in its place, which ends the recording and clears the page as well.
+- **To herdr can press Enter for you**, in Zen mode and only if you switch it on in the settings. The button
+  shows it then. Your words go to the agent as they were heard. A pane without an agent never gets an Enter,
+  and neither does one that is asking you something.
+- **Settings have a window.** Keyterms, replacements, languages, the dictation note, Zen mode, hotkeys and
+  Claude's model, under **Settings** in the `...` menu, without JSON. Everything is saved as you go. The file is
+  still there and has a few more.
+
 ## 0.4.1
 
 - **To herdr says what it is waiting for.** Pressed during a recording, the button reads **Writing...** until

@@ -170,6 +170,9 @@ lines verbatim.
   `herdr machine list --json` - not in herdr's documentation, only in its output. No `selected`, no guess.
 - **`herdr pane send-text` writes bytes, not a paste.** A `\r` in them is Enter. `HerdrPaste` strips every
   control character and puts the paste markers on; nothing goes to a pane around it.
+- **Enter for a pane is a call of its own** (`send-keys`), after the paste. Sent right behind it, it arrived
+  20 times out of 20 with Claude Code, 30,000 characters included. It goes only to an agent, and to none that is
+  `blocked` - but herdr does not call every dialog that: Claude Code's one-time ones can read as `done`.
 - **A program in a terminal has no window of its own.** `HerdrWindow` attaches to its console for a moment
   and asks who owns that console's invisible window, which is how Windows Terminal names itself. The processes
   that started it count only when no console of any herdr has a window: Windows Terminal is one process with
@@ -177,6 +180,9 @@ lines verbatim.
 - **The dictation file can change under the window** since its name opens it. `Flush` takes such a change
   in first - except while `claudeHasFile`, when what is in it is a half-finished edit, and that lasts until
   a write has gone through, not until Claude has ended.
+- **A size set on a window reaches Windows with the next layout.** Maximized in the same breath, it goes back
+  to whatever it was before. `WindowShape.Grow` lays out in between; headless does not show the difference.
+- **Without a display, tooltips and popups open inside the window** and take the click meant for what is below.
 - **What can be undone is a stack of history entries** (`Stand`). Text and row used to be kept apart and
   matched by their label, and with changes that do not come from Claude the wrong one was undone.
 - **The first segment after a stop need not be the last.** ElevenLabs answers the commit with a segment, an empty

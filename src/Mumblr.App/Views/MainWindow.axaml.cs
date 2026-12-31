@@ -43,8 +43,10 @@ public partial class MainWindow : Window, IEditorHost, IAttentionService
     {
         InitializeComponent();
         partial = new PartialText { Foreground = Brush("YouTextBrush") };
+        Shape = new WindowShape(this);
 
-        attention = new WindowAttention(() => IsActive, flashing => TaskbarFlash.Set(this, flashing));
+        // As a row it is in front of everything, and red already.
+        attention = new WindowAttention(() => IsActive, flashing => TaskbarFlash.Set(this, flashing && !Shape.IsZen));
         Activated += (_, _) => attention.WindowActivated();
         Deactivated += (_, _) => attention.WindowDeactivated();
 
@@ -89,6 +91,14 @@ public partial class MainWindow : Window, IEditorHost, IAttentionService
             composer.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
         }
 
+        // It has no title bar, so all of it is one. The buttons in it have taken their press by then.
+        if (this.FindControl<Border>("ZenRow") is { } row)
+            row.PointerPressed += (_, e) =>
+            {
+                if (e.GetCurrentPoint(row).Properties.IsLeftButtonPressed)
+                    BeginMoveDrag(e);
+            };
+
         if (this.FindControl<ListBox>("SkillList") is { } list)
             list.AddHandler(PointerReleasedEvent, OnSkillClicked, RoutingStrategies.Tunnel);
 
@@ -125,6 +135,24 @@ public partial class MainWindow : Window, IEditorHost, IAttentionService
     }
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
+
+    /// <summary>Full, or the row of Zen mode.</summary>
+    internal WindowShape Shape { get; }
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+
+        if (ViewModel is not { } viewModel)
+            return;
+
+        viewModel.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(MainViewModel.IsZen))
+                Shape.Become(viewModel.IsZen);
+        };
+        Shape.Become(viewModel.IsZen);
+    }
 
     private bool pointerIsDown;
     private bool catchUpIsDue;
@@ -262,6 +290,27 @@ public partial class MainWindow : Window, IEditorHost, IAttentionService
     }
 
     private void InitializeComponent() => AvaloniaXamlLoader.Load(this);
+
+    private SettingsWindow? settings;
+
+    private void OnSettingsClicked(object? sender, RoutedEventArgs e) => ShowSettings();
+
+    internal SettingsWindow? ShowSettings()
+    {
+        if (settings is not null)
+        {
+            settings.Activate();
+            return settings;
+        }
+
+        if (ViewModel is not { } viewModel)
+            return null;
+
+        settings = new SettingsWindow { DataContext = viewModel.OpenSettings() };
+        settings.Closed += (_, _) => settings = null;
+        settings.Show(this);
+        return settings;
+    }
 
     private void OnCommandButtonPressed(object? sender, PointerPressedEventArgs e) =>
         ViewModel?.PressCommandButton();

@@ -1,5 +1,6 @@
 using Avalonia;
 using Mumblr.App.Config;
+using Mumblr.App.Views;
 
 namespace Mumblr.App.Tests;
 
@@ -21,6 +22,41 @@ public sealed class WindowPlacementTests : IDisposable
 
         WindowPlacement.Load(FileName).ShouldBe(placement);
     }
+
+    [Fact]
+    public void The_row_has_a_place_of_its_own()
+    {
+        var placement = new WindowPlacement(100, 50, 480, 800, Zen: new(2200, 1300), InZen: true);
+
+        placement.Save(FileName);
+
+        WindowPlacement.Load(FileName).ShouldBe(placement);
+    }
+
+    [Fact]
+    public void A_file_from_before_Zen_mode_opens_the_whole_window()
+    {
+        File.WriteAllText(FileName, """{"X":10,"Y":20,"Width":480,"Height":800,"Maximized":false}""");
+
+        WindowPlacement.Load(FileName).ShouldBe(new WindowPlacement(10, 20, 480, 800));
+    }
+
+    [Theory]
+    [InlineData(1, 2224, 1330)]
+    [InlineData(1.5, 2056, 1295)]
+    public void The_row_starts_bottom_right_whatever_the_scaling(double scaling, int x, int y) =>
+        WindowShape.CornerOf(Main, scaling).ShouldBe(new ScreenPoint(x, y));
+
+    [Theory]
+    [InlineData(700, 400, 700, 400)]
+    [InlineData(2300, 1370, 2240, 1346)] // dragged half over the edge
+    [InlineData(-1980, 10, -1920, 10)] // on the other monitor, and over its left side
+    public void The_row_goes_back_to_where_it_was_dragged_and_all_of_it_is_there(int x, int y, int thenX, int thenY) =>
+        WindowShape.Reachable(new(x, y), [(Main, 1), (Left, 1)]).ShouldBe(new ScreenPoint(thenX, thenY));
+
+    [Fact]
+    public void A_row_whose_monitor_is_gone_has_no_place_to_go_back_to() =>
+        WindowShape.Reachable(new(-900, 400), [(Main, 1)]).ShouldBeNull();
 
     [Theory]
     [InlineData("{ not json")]

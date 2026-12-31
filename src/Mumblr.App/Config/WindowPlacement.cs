@@ -6,10 +6,13 @@ using System.Linq;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Threading;
+using Mumblr.App.Views;
 using Mumblr.Core.Config;
 
 namespace Mumblr.App.Config;
+
+/// <summary>In pixels, like everything Windows says about where a window is.</summary>
+internal readonly record struct ScreenPoint(int X, int Y);
 
 /// <summary>
 /// Where the window was when it was last closed. It is meant to stand beside a terminal, and a
@@ -18,7 +21,10 @@ namespace Mumblr.App.Config;
 /// A file of its own rather than a part of config.json: every open window watches that one, and
 /// closing a window is not a settings change anybody else needs to hear about.
 /// </summary>
-internal sealed record WindowPlacement(int X, int Y, double Width, double Height, bool Maximized = false)
+/// <param name="Zen">Where the row of Zen mode stands, once it has stood anywhere.</param>
+/// <param name="InZen">It was closed as that row.</param>
+internal sealed record WindowPlacement(
+    int X, int Y, double Width, double Height, bool Maximized = false, ScreenPoint? Zen = null, bool InZen = false)
 {
     /// <summary>A strip of the title bar this wide has to be on a screen, or there is nothing to drag the window by.</summary>
     private const int Handle = 80;
@@ -26,27 +32,21 @@ internal sealed record WindowPlacement(int X, int Y, double Width, double Height
     /// <summary>What Windows puts above the content, roughly. Only ever used to make a window smaller.</summary>
     private const int TitleBar = 32;
 
-    public static void Remember(Window window)
+    /// <summary>Puts the window where it was and writes it down when it closes. True when it was a row at the end.</summary>
+    public static bool Remember(MainWindow window)
     {
         var file = Path.Combine(Path.GetDirectoryName(ConfigStore.Default().ConfigPath) ?? string.Empty, "window.json");
         var place = Load(file);
+        var isTheOnlyOne = !OthersAreRunning();
 
-        place?.ApplyTo(window, OthersAreRunning());
+        place?.ApplyTo(window, sizeOnly: !isTheOnlyOne);
+        window.Shape.Full = place;
+        window.Shape.Zen = place?.Zen;
 
-        // Followed while it is open and not asked for at the end: a maximized window no longer knows
-        // where it would go back to. Posted, because the move that maximizing makes is reported before
-        // the state that explains it.
-        void Follow() => Dispatcher.UIThread.Post(() =>
-        {
-            if (window is { IsVisible: true, WindowState: WindowState.Normal })
-                place = new WindowPlacement(window.Position.X, window.Position.Y, window.ClientSize.Width, window.ClientSize.Height);
-        }, DispatcherPriority.Background);
+        window.Closing += (_, _) => window.Shape.Now?.Save(file);
 
-        window.Opened += (_, _) => Follow();
-        window.PositionChanged += (_, _) => Follow();
-        window.Resized += (_, _) => Follow();
-
-        window.Closing += (_, _) => (place is null ? null : place with { Maximized = window.WindowState == WindowState.Maximized })?.Save(file);
+        // The second row would stand exactly on the first.
+        return place is { InZen: true } && isTheOnlyOne;
     }
 
     internal void ApplyTo(Window window, bool sizeOnly)

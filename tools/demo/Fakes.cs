@@ -74,12 +74,13 @@ internal sealed class Herdr(bool installed) : IHerdr
 {
     public bool IsInstalled() => installed;
     public string? Pasted { get; private set; }
+    public bool Entered { get; private set; }
 
     public Task<HerdrTarget> FindTargetAsync(CancellationToken cancellationToken = default) => Task.FromResult(new HerdrTarget());
 
-    public Task<HerdrResult> PasteAsync(string text, HerdrTarget? target = null, CancellationToken cancellationToken = default)
+    public Task<HerdrResult> PasteAsync(string text, HerdrTarget? target = null, bool pressEnter = false, CancellationToken cancellationToken = default)
     {
-        Pasted = text;
+        (Pasted, Entered) = (text, pressEnter);
         return Task.FromResult(new HerdrResult(true, "Sent to claude in web-shop"));
     }
 }

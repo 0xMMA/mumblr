@@ -23,6 +23,8 @@ public sealed class MumblrConfig
 
     public CopyConfig Copy { get; set; } = new();
 
+    public ZenConfig Zen { get; set; } = new();
+
     public UpdateConfig Updates { get; set; } = new();
 
     /// <summary>
@@ -83,6 +85,15 @@ public sealed class CopyConfig
     public string? Note { get; set; }
 
     public string ResolveNote() => string.IsNullOrWhiteSpace(Note) ? DefaultNote : Note.Trim();
+}
+
+public sealed class ZenConfig
+{
+    /// <summary>
+    /// To herdr presses Enter as well, so the words go to the agent unread. For Zen mode alone: whoever has the
+    /// page in front of them can still see what was misheard.
+    /// </summary>
+    public bool PressEnter { get; set; }
 }
 
 public sealed class UpdateConfig

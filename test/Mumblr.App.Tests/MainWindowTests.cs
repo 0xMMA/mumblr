@@ -136,17 +136,21 @@ public sealed class MainWindowTests : IDisposable
     /// this window, and it must not mean anything here: no line in the text, no second paste, no new take.
     /// </summary>
     [AvaloniaTheory]
-    [InlineData(PhysicalKey.Enter, true)]
-    [InlineData(PhysicalKey.NumPadEnter, true)]
-    [InlineData(PhysicalKey.Space, true)]
-    [InlineData(PhysicalKey.Enter, false)]
-    public async Task A_key_pressed_too_early_for_herdr_does_nothing_here(PhysicalKey key, bool arrives)
+    [InlineData(PhysicalKey.Enter, true, false)]
+    [InlineData(PhysicalKey.NumPadEnter, true, false)]
+    [InlineData(PhysicalKey.Space, true, false)]
+    [InlineData(PhysicalKey.Enter, false, false)]
+    [InlineData(PhysicalKey.Enter, true, true)]
+    [InlineData(PhysicalKey.Space, true, true)]
+    [InlineData(PhysicalKey.Enter, false, true)]
+    public async Task A_key_pressed_too_early_for_herdr_does_nothing_here(PhysicalKey key, bool arrives, bool zen)
     {
         herdr.Installed = true;
         herdr.Result = new(arrives, "herdr says something");
         var (window, viewModel) = Open();
         await viewModel.HerdrSearch;
         viewModel.CopiesNote = false;
+        viewModel.IsZen = zen;
         // Its window does not come, so the user is still here after all of it.
         viewModel.ShowHerdr = _ => false;
         await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
@@ -156,10 +160,11 @@ public sealed class MainWindowTests : IDisposable
         engines.Last!.StopGate = words;
         herdr.Gate = arrival;
 
-        var button = window.FindControl<Button>("HerdrButton")!;
+        window.UpdateLayout();
+        var button = window.FindControl<Button>(zen ? "ZenHerdrButton" : "HerdrButton")!;
         async Task PressAsync(string says, string text, int pasted)
         {
-            button.Content.ShouldBe(says);
+            button.GetVisualDescendants().OfType<TextBlock>().First().Text.ShouldBe(says);
             for (var i = 0; i < 2; i++)
             {
                 window.KeyPressQwerty(key, RawInputModifiers.None);

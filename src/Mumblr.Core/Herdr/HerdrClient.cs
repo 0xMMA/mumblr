@@ -5,7 +5,8 @@ namespace Mumblr.Core.Herdr;
 
 /// <param name="Success">The text is in the input of the pane.</param>
 /// <param name="Message">Where it went, or why it did not; for the window.</param>
-public sealed record HerdrResult(bool Success, string Message);
+/// <param name="AwaitsEnter">Enter was asked for and not pressed, and the message says why.</param>
+public sealed record HerdrResult(bool Success, string Message, bool AwaitsEnter = false);
 
 /// <summary>Puts text into the pane the user is looking at in herdr, a terminal multiplexer for coding agents.</summary>
 public interface IHerdr
@@ -20,7 +21,8 @@ public interface IHerdr
     Task<HerdrTarget> FindTargetAsync(CancellationToken cancellationToken = default);
 
     /// <param name="target">Found beforehand. Without one, or with one that is too old, it is looked for now.</param>
-    Task<HerdrResult> PasteAsync(string text, HerdrTarget? target = null, CancellationToken cancellationToken = default);
+    /// <param name="pressEnter">Sends it off as well, but only to an agent.</param>
+    Task<HerdrResult> PasteAsync(string text, HerdrTarget? target = null, bool pressEnter = false, CancellationToken cancellationToken = default);
 }
 
 /// <summary>The pane the user was looking at a moment ago, or why there was none to write into.</summary>
@@ -38,8 +40,8 @@ public delegate Task<HerdrOutput> HerdrCall(IReadOnlyList<string> arguments, Can
 public sealed record HerdrOutput(int ExitCode, string Stdout, string Stderr);
 
 /// <summary>
-/// Goes through the CLI. The text arrives like a paste and stays in the input: mumblr never presses
-/// Enter, because what a misheard word does in an agent cannot be taken back.
+/// Goes through the CLI. The text arrives like a paste and stays in the input, because what a misheard word
+/// does in an agent cannot be taken back. Enter is only for somebody who has asked for it.
 /// </summary>
 public sealed class HerdrClient : IHerdr
 {
@@ -94,7 +96,7 @@ public sealed class HerdrClient : IHerdr
         }
     }
 
-    public async Task<HerdrResult> PasteAsync(string text, HerdrTarget? target = null, CancellationToken cancellationToken = default)
+    public async Task<HerdrResult> PasteAsync(string text, HerdrTarget? target = null, bool pressEnter = false, CancellationToken cancellationToken = default)
     {
         if (target is null || time.GetElapsedTime(target.FoundAt) > (target.Pane is { IsQuiet: false } ? BusyTargetLifetime : TargetLifetime))
             target = await FindTargetAsync(cancellationToken).ConfigureAwait(false);
@@ -103,14 +105,52 @@ public sealed class HerdrClient : IHerdr
             return new(false, target.Problem ?? "No pane has the focus in herdr.");
 
         var machine = target.Machine;
+        var place = $"{pane.Name}{(machine is null ? "" : $" on {machine.Label}")}";
         try
         {
             await SendAsync(machine, pane, HerdrPaste.Wrap(text, keepLines: pane.Agent is not null), cancellationToken).ConfigureAwait(false);
-            return new(true, $"Sent to {pane.Name}{(machine is null ? "" : $" on {machine.Label}")}");
         }
         catch (HerdrException ex)
         {
             return new(false, ex.Message);
+        }
+
+        if (!pressEnter)
+            return new(true, $"Sent to {place}");
+
+        return await PressEnterAsync(machine, pane, cancellationToken).ConfigureAwait(false) is { } problem
+            ? new(true, $"The text is in {place}, but Enter was not pressed: {problem}", AwaitsEnter: true)
+            : new(true, $"Sent to {place}, with Enter");
+    }
+
+    /// <summary>
+    /// A call of its own and not a character behind the text: whoever takes a paste may take what comes in the
+    /// same breath for a part of it. Null when it was pressed, or why it was not.
+    /// </summary>
+    private async Task<string?> PressEnterAsync(Machine? machine, Pane pane, CancellationToken cancellationToken)
+    {
+        // A shell would run what was heard.
+        if (pane.Agent is null)
+            return "no agent is running there.";
+
+        try
+        {
+            // The answer to a question that has come up since would be yes. One that had nothing to do has none.
+            if (!pane.IsQuiet)
+            {
+                var now = await PanesAsync(machine, cancellationToken).ConfigureAwait(false);
+                if (now.FirstOrDefault(other => Text(other, "pane_id") == pane.Id) is not { } same || Text(same, "agent") is null)
+                    return "the agent there has ended.";
+                if (Text(same, "agent_status") == "blocked")
+                    return "a question came up there. Answer it first.";
+            }
+
+            await RunAsync([.. On(machine), "pane", "send-keys", pane.Id, "enter"], cancellationToken).ConfigureAwait(false);
+            return null;
+        }
+        catch (HerdrException ex)
+        {
+            return ex.TimedOut ? "herdr did not answer in time. Look there before you press it." : ex.Message;
         }
     }
 
@@ -139,10 +179,8 @@ public sealed class HerdrClient : IHerdr
 
     private async Task<Pane> FocusedPaneAsync(Machine? machine, CancellationToken cancellationToken)
     {
-        var answer = await AskAsync([.. On(machine), "pane", "list"], cancellationToken).ConfigureAwait(false);
-        var panes = ((answer as JsonObject)?["result"] as JsonObject)?["panes"] as JsonArray;
-
-        var focused = panes?.OfType<JsonObject>().FirstOrDefault(pane => Flag(pane, "focused"))
+        var panes = await PanesAsync(machine, cancellationToken).ConfigureAwait(false);
+        var focused = panes.FirstOrDefault(pane => Flag(pane, "focused"))
             ?? throw new HerdrException("No pane has the focus in herdr.");
 
         return new(
@@ -150,6 +188,12 @@ public sealed class HerdrClient : IHerdr
             Text(focused, "agent"),
             Text(focused, "agent_status"),
             Text(focused, "foreground_cwd") ?? Text(focused, "cwd"));
+    }
+
+    private async Task<IEnumerable<JsonObject>> PanesAsync(Machine? machine, CancellationToken cancellationToken)
+    {
+        var answer = await AskAsync([.. On(machine), "pane", "list"], cancellationToken).ConfigureAwait(false);
+        return (((answer as JsonObject)?["result"] as JsonObject)?["panes"] as JsonArray)?.OfType<JsonObject>() ?? [];
     }
 
     private async Task SendAsync(Machine? machine, Pane pane, string paste, CancellationToken cancellationToken)

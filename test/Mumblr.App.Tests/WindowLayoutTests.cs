@@ -202,6 +202,20 @@ public sealed class WindowLayoutTests : IDisposable
                 .ShouldBeTrue(button.Name ?? "an unnamed button");
     }
 
+    [AvaloniaFact]
+    public void No_tooltip_opens_at_the_pointer()
+    {
+        // At the bottom of the screen it would open under it and take the click. Only Windows shows that.
+        var explained = Show().GetVisualDescendants().OfType<Control>().Where(c => ToolTip.GetTip(c) is not null).ToList();
+
+        explained.Count.ShouldBeGreaterThan(20);
+        foreach (var control in explained)
+        {
+            ToolTip.GetPlacement(control).ShouldBe(PlacementMode.Top, control.Name);
+            ToolTip.GetVerticalOffset(control).ShouldBeLessThan(0, control.Name);
+        }
+    }
+
     public void Dispose()
     {
         viewModel?.Shutdown();

@@ -112,7 +112,7 @@ public class HerdrClientTests
         calls.Clear();
         clock.Now = TimeSpan.FromSeconds(1.9);
 
-        var result = await client.PasteAsync("Hallo", target, TestContext.Current.CancellationToken);
+        var result = await client.PasteAsync("Hallo", target, cancellationToken: TestContext.Current.CancellationToken);
 
         result.ShouldBe(new HerdrResult(true, "Sent to claude in order-service on buildbox"));
         calls.ShouldHaveSingleItem().ShouldBe(["--machine", "b2", "pane", "send-text", "w3:p1", "\e[200~Hallo\e[201~"]);
@@ -129,7 +129,7 @@ public class HerdrClientTests
         panes = Pane(status: "blocked");
         clock.Now = TimeSpan.FromSeconds(seconds);
 
-        var result = await client.PasteAsync("Ja mach das", target, TestContext.Current.CancellationToken);
+        var result = await client.PasteAsync("Ja mach das", target, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Message.ShouldContain("is waiting for an answer from you");
         Sent.ShouldBeEmpty();
@@ -143,7 +143,7 @@ public class HerdrClientTests
         var target = await client.FindTargetAsync(TestContext.Current.CancellationToken);
         calls.Clear();
 
-        (await client.PasteAsync("x", target, TestContext.Current.CancellationToken)).ShouldBe(new HerdrResult(false, "herdr did not answer in time."));
+        (await client.PasteAsync("x", target, cancellationToken: TestContext.Current.CancellationToken)).ShouldBe(new HerdrResult(false, "herdr did not answer in time."));
         // Not asked a second time: that is another twenty seconds.
         calls.ShouldBeEmpty();
     }
@@ -165,6 +165,84 @@ public class HerdrClientTests
 
         result.Message.ShouldBe("Sent to the terminal in order-service");
         Sent.Single()[^1].ShouldBe("\e[200~eins zwei\e[201~");
+    }
+
+    [Fact]
+    public async Task Enter_is_pressed_for_whoever_wants_it_and_after_the_text()
+    {
+        var result = await Client().PasteAsync("Bau das um.", pressEnter: true, cancellationToken: TestContext.Current.CancellationToken);
+
+        result.ShouldBe(new HerdrResult(true, "Sent to claude in order-service, with Enter"));
+        calls[^2].ShouldBe(["pane", "send-text", "w3:p1", "\e[200~Bau das um.\e[201~"]);
+        calls[^1].ShouldBe(["pane", "send-keys", "w3:p1", "enter"]);
+        // Nobody there who could have asked something meanwhile, and a question costs a connection.
+        calls.Count(call => call.Contains("list")).ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task Enter_goes_to_the_same_machine()
+    {
+        machines = """[{"id":"b2","label":"buildbox","enabled":true,"selected":true}]""";
+
+        await Client().PasteAsync("Hallo", pressEnter: true, cancellationToken: TestContext.Current.CancellationToken);
+
+        calls[^1].ShouldBe(["--machine", "b2", "pane", "send-keys", "w3:p1", "enter"]);
+    }
+
+    [Fact]
+    public async Task A_shell_never_gets_an_Enter()
+    {
+        panes = Pane(agent: "", status: "unknown");
+
+        var result = await Client().PasteAsync("rm alles", pressEnter: true, cancellationToken: TestContext.Current.CancellationToken);
+
+        result.ShouldBe(new HerdrResult(true,
+            "The text is in the terminal in order-service, but Enter was not pressed: no agent is running there.", AwaitsEnter: true));
+        Sent.ShouldHaveSingleItem();
+        calls.ShouldNotContain(call => call.Contains("send-keys"));
+    }
+
+    [Theory]
+    [InlineData("blocked", "a question came up there. Answer it first.")]
+    [InlineData("gone", "the agent there has ended.")]
+    [InlineData("working", null)]
+    public async Task An_agent_at_work_is_looked_at_again_before_Enter(string afterwards, string? problem)
+    {
+        panes = Pane(status: "working");
+        override_ = call =>
+        {
+            if (call.Contains("send-text"))
+                panes = afterwards == "gone" ? Pane(agent: "", status: "unknown") : Pane(status: afterwards);
+            return null;
+        };
+
+        var result = await Client().PasteAsync("Weiter.", pressEnter: true, cancellationToken: TestContext.Current.CancellationToken);
+
+        result.Success.ShouldBeTrue();
+        result.AwaitsEnter.ShouldBe(problem is not null);
+        calls.Any(call => call.Contains("send-keys")).ShouldBe(problem is null);
+        if (problem is not null)
+            result.Message.ShouldBe($"The text is in claude in order-service, but Enter was not pressed: {problem}");
+    }
+
+    [Fact]
+    public async Task An_Enter_that_fails_does_not_make_the_text_unsent()
+    {
+        override_ = call => call.Contains("send-keys") ? new HerdrOutput(1, "", "pane is gone") : null;
+
+        var result = await Client().PasteAsync("Hallo", pressEnter: true, cancellationToken: TestContext.Current.CancellationToken);
+
+        result.ShouldBe(new HerdrResult(true, "The text is in claude in order-service, but Enter was not pressed: herdr: pane is gone", AwaitsEnter: true));
+    }
+
+    [Fact]
+    public async Task A_text_that_did_not_arrive_gets_no_Enter()
+    {
+        override_ = call => call.Contains("send-text") ? new HerdrOutput(1, "", "no") : null;
+
+        (await Client().PasteAsync("Hallo", pressEnter: true, cancellationToken: TestContext.Current.CancellationToken)).Success.ShouldBeFalse();
+
+        calls.ShouldNotContain(call => call.Contains("send-keys"));
     }
 
     [Fact]

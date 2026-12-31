@@ -11,13 +11,16 @@
         Icon="avares://mumblr/Assets/mumblr.png"
         Width="480" Height="780"
         MinWidth="400" MinHeight="420"
-        Topmost="{Binding IsPinned}"
+        Topmost="{Binding IsInFront}"
+        Win32Properties.WindowCornerPreference="Round"
         Background="{StaticResource PageBrush}">
+
+    <Panel>
 
     <!-- Three bands, and they are the app's two channels with the text between them: your voice
          above, the page, Claude below. Drawn for a window as narrow as a sidebar; a wide one gets
          more air, not more columns. -->
-    <Grid RowDefinitions="Auto,Auto,*,Auto,Auto">
+    <Grid Name="FullWindow" RowDefinitions="Auto,Auto,*,Auto,Auto" IsVisible="{Binding !IsZen}">
 
         <!-- your voice: record on the left, copy on the right, and what the microphone hears between -->
         <Border Name="VoiceBand" Classes="band" Classes.you="{Binding IsRecording}" Padding="12,12,12,8">
@@ -97,7 +100,7 @@
                               ItemsSource="{Binding Languages}"
                               SelectedItem="{Binding SelectedLanguage}"
                               IsEnabled="{Binding !IsRecording}"
-                              ToolTip.Tip="What you speak, in recordings and in commands. Pin one when a short take gets detected wrong: it becomes the main language, and in Realtime the others in this list stay allowed. The list is stt.languages in the settings file.">
+                              ToolTip.Tip="What you speak, in recordings and in commands. Pin one when a short take gets detected wrong: it becomes the main language, and in Realtime the others in this list stay allowed. Settings has more languages for this list.">
                         <ComboBox.ItemTemplate>
                             <DataTemplate x:DataType="x:String">
                                 <TextBlock Text="{Binding Converter={x:Static vm:Converters.LanguageName}}" />
@@ -307,7 +310,7 @@
 
         <Border Name="FooterBand" Grid.Row="4" Classes="band"
                 Classes.you="{Binding IsSpeakingCommand}" Classes.claude="{Binding IsClaudeWorking}" Padding="12,0,12,8">
-            <Grid Classes="column" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto">
+            <Grid Classes="column" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
                 <Button Name="FileButton" Theme="{StaticResource PlainButton}" Classes="small" HorizontalAlignment="Left" Margin="-4,0,4,0"
                         Command="{Binding OpenDictationCommand}"
                         AutomationProperties.Name="Open the dictation file"
@@ -338,14 +341,20 @@
                         IsVisible="{Binding HotkeysEnabled}"
                         Command="{Binding ToggleHotkeysCommand}"
                         ToolTip.Tip="{Binding HotkeySwitchTooltip}" />
-                <Button Name="PinButton" Grid.Column="5" Theme="{StaticResource PlainButton}" Classes="small pin"
+                <Button Name="PinButton" Grid.Column="5" Theme="{StaticResource PlainButton}" Classes="small drawn pin"
                         Classes.on="{Binding IsPinned}"
                         Command="{Binding TogglePinCommand}"
                         AutomationProperties.Name="Keep in front"
                         ToolTip.Tip="{Binding PinTooltip}">
                     <Path Data="M 3.5,0.5 L 8.5,0.5 M 4.5,0.5 L 4.5,5 L 2.5,7.5 L 9.5,7.5 L 7.5,5 L 7.5,0.5 M 6,7.5 L 6,12" />
                 </Button>
-                <Button Name="MoreButton" Grid.Column="6" Theme="{StaticResource PlainButton}" Classes="small"
+                <Button Name="ZenButton" Grid.Column="6" Theme="{StaticResource PlainButton}" Classes="small drawn"
+                        Command="{Binding ToggleZenCommand}"
+                        AutomationProperties.Name="Zen mode"
+                        ToolTip.Tip="Zen mode: only the buttons you talk with, in front of everything else. Drag it where you want it.">
+                    <Path Data="M 1.5,1.5 L 12.5,1.5 L 12.5,10.5 L 1.5,10.5 Z M 6.5,7.5 L 10,7.5" />
+                </Button>
+                <Button Name="MoreButton" Grid.Column="7" Theme="{StaticResource PlainButton}" Classes="small"
                         AutomationProperties.Name="More" ToolTip.Tip="Settings, hotkeys, updates">
                     <StackPanel Orientation="Horizontal" Spacing="3">
                         <Ellipse Width="3" Height="3" Fill="{StaticResource InkDimBrush}" />
@@ -354,8 +363,8 @@
                     </StackPanel>
                     <Button.Flyout>
                         <MenuFlyout Placement="TopEdgeAlignedRight">
-                            <MenuItem Header="Settings file" Command="{Binding OpenConfigCommand}"
-                                      ToolTip.Tip="config.json: keyterms, dictionary, hotkeys, model, copy note. Save it and mumblr follows." />
+                            <MenuItem Name="SettingsItem" Header="Settings" Click="OnSettingsClicked"
+                                      ToolTip.Tip="Keyterms, replacements, languages, Zen mode, hotkeys, Claude's model" />
                             <MenuItem Header="{Binding HotkeyMenuText}" Command="{Binding ToggleHotkeysCommand}"
                                       ToolTip.Tip="{Binding HotkeySwitchTooltip}" />
                             <MenuItem Header="{Binding VersionButtonText}" Command="{Binding UseVersionButtonCommand}" />
@@ -368,4 +377,74 @@
             </Grid>
         </Border>
     </Grid>
+
+    <!-- Zen mode: the first row of the window, and nothing else of it. All of it is the band, so all of it is
+         red during a take. As large as WindowShape.ZenSize. -->
+    <Border Name="ZenRow" Classes="band"
+            Classes.you="{Binding IsYourVoice}" Classes.claude="{Binding IsClaudeWorking}"
+            Padding="12,0,8,0" IsVisible="{Binding IsZen}">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+            <!-- The place to take it by. During a take the icon does what it is a picture of. -->
+            <Panel Width="24" Height="24" Background="Transparent" Cursor="SizeAll" ToolTip.Tip="{Binding ZenGripTooltip}">
+                <Image Source="avares://mumblr/Assets/mumblr.png" IsVisible="{Binding !IsRecording}" />
+                <c:LevelTrace Name="ZenTrace" IsVisible="{Binding IsRecording}"
+                              Level="{Binding Level}" IsActive="{Binding IsListening}" />
+            </Panel>
+            <Button Name="ZenRecordButton" Grid.Column="1" HorizontalAlignment="Stretch"
+                    Theme="{StaticResource PlainButton}" Classes="record" Classes.live="{Binding IsRecording}" Classes.next="{Binding !IsCopyNext}"
+                    Command="{Binding ToggleRecordingCommand}"
+                    IsEnabled="{Binding !IsCommanding}"
+                    AutomationProperties.Name="{Binding RecordButtonText}"
+                    ToolTip.Tip="{Binding RecordButtonTooltip}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Border Classes="mark" Classes.live="{Binding IsRecording}" />
+                    <TextBlock Text="{Binding RecordButtonText}" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <Panel Grid.Column="2">
+                <Button Name="ZenHerdrButton" Width="118"
+                        Theme="{StaticResource PlainButton}" Classes="herdr" Classes.outlined="{Binding !IsHandingOverNext}" Classes.next="{Binding IsHandingOverNext}"
+                        IsVisible="{Binding HasHerdr}"
+                        IsEnabled="{Binding CanSendToHerdr}"
+                        Command="{Binding SendToHerdrCommand}"
+                        AutomationProperties.Name="{Binding HerdrButtonText}"
+                        ToolTip.Tip="{Binding HerdrButtonTooltip}">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <TextBlock Text="{Binding HerdrButtonText}" VerticalAlignment="Center" />
+                        <Path Name="EnterMark" Classes="stroke" IsVisible="{Binding PressesEnter}" VerticalAlignment="Center"
+                              Data="M 10,0 L 10,5 L 1,5 M 4,2 L 1,5 L 4,8" />
+                    </StackPanel>
+                </Button>
+                <Button Name="ZenCopyButton" Width="118"
+                        Theme="{StaticResource PlainButton}" Classes="copy" Classes.next="{Binding IsHandingOverNext}"
+                        IsVisible="{Binding !HasHerdr}"
+                        IsEnabled="{Binding CanCopyAway}"
+                        Content="{Binding ZenCopyButtonText}"
+                        Command="{Binding CopyAwayCommand}"
+                        ToolTip.Tip="{Binding ZenCopyButtonTooltip}" />
+            </Panel>
+            <Button Name="ZenLeaveButton" Grid.Column="3" Theme="{StaticResource PlainButton}" Classes="small drawn"
+                    Command="{Binding ToggleZenCommand}"
+                    AutomationProperties.Name="Leave Zen mode"
+                    ToolTip.Tip="Back to the whole window">
+                <Path Data="M 7.5,1 L 11,1 L 11,4.5 M 11,1 L 7,5 M 4.5,11 L 1,11 L 1,7.5 M 1,11 L 5,7" />
+            </Button>
+            <!-- A window of its own, so the row stays where it is under the finger. Above it, or below where there
+                 is no room above. -->
+            <Popup Name="ZenNotice" PlacementTarget="ZenRow" Placement="TopEdgeAlignedRight" VerticalOffset="-8"
+                   Topmost="True" IsLightDismissEnabled="False" IsOpen="{Binding HasZenNotice, Mode=OneWay}">
+                <Border Classes="floating" Classes.failed="{Binding ZenNoticeNeedsYou}" Width="320" Padding="14,8,8,8">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Text="{Binding ZenNotice}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Theme="{StaticResource PlainButton}" Classes="small drawn" VerticalAlignment="Top"
+                                Command="{Binding DismissZenNoticeCommand}" ToolTip.Tip="Dismiss"
+                                AutomationProperties.Name="Dismiss">
+                            <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" />
+                        </Button>
+                    </Grid>
+                </Border>
+            </Popup>
+        </Grid>
+    </Border>
+    </Panel>
 </Window>

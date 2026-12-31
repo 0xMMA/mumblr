@@ -1,0 +1,171 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Mumblr.App.ViewModels"
+        x:Class="Mumblr.App.Views.SettingsWindow"
+        x:DataType="vm:SettingsViewModel"
+        Title="Settings - mumblr"
+        Icon="avares://mumblr/Assets/mumblr.png"
+        Width="460" Height="600"
+        MinWidth="400" MinHeight="360"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Topmost="{Binding Main.IsInFront}"
+        Background="{StaticResource PageBrush}">
+
+    <DockPanel>
+        <!-- The same warning as in the window behind: a chord that is taken or a file that cannot be written is
+             about what was just done in here. -->
+        <Border DockPanel.Dock="Top" Background="{StaticResource NoticeDeepBrush}" Padding="20,8" IsVisible="{Binding Main.IsWarning}">
+            <SelectableTextBlock Text="{Binding Main.StatusMessage}" TextWrapping="Wrap" Foreground="{StaticResource NoticeBrush}" />
+        </Border>
+
+        <Border DockPanel.Dock="Bottom" Classes="band" Padding="12,8">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="quiet" VerticalAlignment="Center" Margin="8,0" TextTrimming="CharacterEllipsis"
+                           Text="Saved as you go. The file has a few more." />
+                <Button Name="FileButton" Grid.Column="1" Theme="{StaticResource PlainButton}" Classes="small outlined"
+                        Content="Open the file" Command="{Binding Main.OpenConfigCommand}"
+                        ToolTip.Tip="config.json. Save it over there and mumblr follows." />
+            </Grid>
+        </Border>
+
+        <TabControl Name="Tabs" Theme="{StaticResource Tabs}">
+
+            <TabItem Header="Words">
+                <StackPanel Classes="settings">
+                    <TextBlock Classes="title" Text="Keyterms" />
+                    <TextBlock Classes="quiet" Text="Names and terms you say, spelled the way you want them. One per line, the most important first." />
+                    <Border Classes="field">
+                        <TextBox Name="Keyterms" Text="{Binding Keyterms.Text}" AcceptsReturn="True" Height="150"
+                                 VerticalContentAlignment="Top" AutomationProperties.Name="Keyterms, one per line" />
+                    </Border>
+                    <TextBlock Classes="quiet" Text="{Binding KeytermsNotice}"
+                               IsVisible="{Binding KeytermsNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+                    <TextBlock Classes="title" Text="Replacements" />
+                    <TextBlock Classes="quiet" Text="For a word that keeps coming out wrong. mumblr puts the right one in its place, every time." />
+                    <Grid ColumnDefinitions="*,*,34" ColumnSpacing="8">
+                        <TextBlock Classes="quiet" Text="When it writes" Margin="2,0" />
+                        <TextBlock Grid.Column="1" Classes="quiet" Text="you mean" Margin="2,0" />
+                    </Grid>
+                    <ItemsControl Name="Replacements" ItemsSource="{Binding Replacements}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:Replacement">
+                                <Grid ColumnDefinitions="*,*,34" ColumnSpacing="8" Margin="0,0,0,6">
+                                    <Border Classes="field">
+                                        <TextBox Text="{Binding Heard}" PlaceholderText="cloud code" AutomationProperties.Name="When it writes" />
+                                    </Border>
+                                    <Border Grid.Column="1" Classes="field">
+                                        <TextBox Text="{Binding Meant}" PlaceholderText="Claude Code" AutomationProperties.Name="You mean" />
+                                    </Border>
+                                    <Button Grid.Column="2" Theme="{StaticResource PlainButton}" Classes="small drawn"
+                                            Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).RemoveReplacementCommand}"
+                                            CommandParameter="{Binding}" IsVisible="{Binding !IsEmpty}"
+                                            ToolTip.Tip="Remove" AutomationProperties.Name="Remove">
+                                        <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" />
+                                    </Button>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </TabItem>
+
+            <TabItem Header="Dictation">
+                <StackPanel Classes="settings">
+                    <TextBlock Classes="title" Text="Languages" />
+                    <TextBlock Classes="quiet" Text="What the language picker in the window offers." />
+                    <ItemsControl ItemsSource="{Binding Languages}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <Border Classes="chip">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding Converter={x:Static vm:Converters.LanguageName}}" VerticalAlignment="Center" />
+                                        <Button Theme="{StaticResource PlainButton}" Classes="small drawn"
+                                                Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).RemoveLanguageCommand}"
+                                                CommandParameter="{Binding}"
+                                                ToolTip.Tip="Remove" AutomationProperties.Name="Remove">
+                                            <Path Data="M 0,0 L 7,7 M 7,0 L 0,7" />
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <ComboBox Name="AddLanguage" Theme="{StaticResource Picker}" Classes="boxed" Width="180"
+                              ItemsSource="{Binding MoreLanguages}" SelectedItem="{Binding AddedLanguage}"
+                              PlaceholderText="Add a language">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <TextBlock Text="{Binding Converter={x:Static vm:Converters.LanguageName}}" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+
+                    <TextBlock Classes="title" Text="Clean-up" />
+                    <CheckBox Theme="{StaticResource Tick}" Content="Leave out filler words and false starts" IsChecked="{Binding LeavesOutFillers}" />
+
+                    <TextBlock Classes="title" Text="Dictation note" />
+                    <TextBlock Classes="quiet" Text="One line in front of the text when it leaves the window. An agent that knows it was spoken looks for the word you meant." />
+                    <CheckBox Theme="{StaticResource Tick}" Content="Put it in front" IsChecked="{Binding Main.CopiesNote}" />
+                    <Border Classes="field">
+                        <TextBox Name="Note" Text="{Binding Note.Text}" PlaceholderText="{Binding ShippedNote}" IsEnabled="{Binding Main.CopiesNote}"
+                                 AutomationProperties.Name="Wording of the note" />
+                    </Border>
+                </StackPanel>
+            </TabItem>
+
+            <TabItem Header="Zen mode">
+                <StackPanel Classes="settings">
+                    <TextBlock Classes="title" Text="Zen mode" />
+                    <TextBlock Classes="quiet" Text="One row with the two buttons you need, in front of every other window. Drag it where you want it, and it comes back to that place. The button beside the pin takes you there." />
+                    <CheckBox Name="PressEnter" Theme="{StaticResource Tick}" Content="To herdr also presses Enter" IsChecked="{Binding PressesEnter}" IsEnabled="{Binding Main.HasHerdr}" />
+                    <TextBlock Classes="quiet indented" Text="Your words go to the agent as they were heard, and you do not see them first. Without an agent in the pane, and while one is asking you something, mumblr leaves Enter to you." />
+                    <TextBlock Classes="quiet indented" IsVisible="{Binding !Main.HasHerdr}" Text="herdr is not installed on this computer." />
+                </StackPanel>
+            </TabItem>
+
+            <TabItem Header="Hotkeys">
+                <StackPanel Classes="settings">
+                    <TextBlock Classes="title" Text="Global hotkeys" />
+                    <TextBlock Classes="quiet" Text="They work while another window has the focus. While they are off, nothing outside mumblr can start a recording." />
+                    <CheckBox Theme="{StaticResource Tick}" Content="Use them" IsChecked="{Binding Main.HotkeysEnabled, Mode=OneWay}" Command="{Binding Main.ToggleHotkeysCommand}" />
+                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="16">
+                        <TextBlock Classes="label row" Text="Record and stop" />
+                        <Border Grid.Column="1" Classes="field row"><TextBox Text="{Binding RecordKey.Text}" AutomationProperties.Name="Record and stop" /></Border>
+                        <TextBlock Grid.Row="1" Grid.Column="1" Classes="problem" Text="{Binding RecordKey.Problem}" IsVisible="{Binding RecordKey.HasProblem}" />
+                        <TextBlock Grid.Row="2" Classes="label row" Text="Hold to tell Claude" />
+                        <Border Grid.Row="2" Grid.Column="1" Classes="field row"><TextBox Text="{Binding CommandKey.Text}" AutomationProperties.Name="Hold to tell Claude" /></Border>
+                        <TextBlock Grid.Row="3" Grid.Column="1" Classes="problem" Text="{Binding CommandKey.Problem}" IsVisible="{Binding CommandKey.HasProblem}" />
+                        <TextBlock Grid.Row="4" Classes="label row" Text="Copy" />
+                        <Border Grid.Row="4" Grid.Column="1" Classes="field row"><TextBox Text="{Binding CopyKey.Text}" AutomationProperties.Name="Copy" /></Border>
+                        <TextBlock Grid.Row="5" Grid.Column="1" Classes="problem" Text="{Binding CopyKey.Problem}" IsVisible="{Binding CopyKey.HasProblem}" />
+                        <TextBlock Grid.Row="6" Classes="label row" Text="Undo the last edit" />
+                        <Border Grid.Row="6" Grid.Column="1" Classes="field row"><TextBox Text="{Binding UndoKey.Text}" AutomationProperties.Name="Undo the last edit" /></Border>
+                        <TextBlock Grid.Row="7" Grid.Column="1" Classes="problem" Text="{Binding UndoKey.Problem}" IsVisible="{Binding UndoKey.HasProblem}" />
+                    </Grid>
+                </StackPanel>
+            </TabItem>
+
+            <TabItem Header="Claude">
+                <StackPanel Classes="settings">
+                    <TextBlock Classes="title" Text="Edits" />
+                    <TextBlock Classes="quiet" Text="What the Claude Code on this computer edits your text with. A smaller model or less effort is faster." />
+                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="8">
+                        <TextBlock Classes="label" Text="Model" />
+                        <ComboBox Grid.Column="1" Theme="{StaticResource Picker}" Classes="boxed" Width="180" AutomationProperties.Name="Model"
+                                  ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" />
+                        <TextBlock Grid.Row="1" Classes="label" Text="Effort" />
+                        <ComboBox Grid.Row="1" Grid.Column="1" Theme="{StaticResource Picker}" Classes="boxed" Width="180" AutomationProperties.Name="Effort"
+                                  ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" />
+                    </Grid>
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

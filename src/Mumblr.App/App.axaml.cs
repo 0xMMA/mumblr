@@ -19,7 +19,7 @@ public partial class App : Application
             var viewModel = new MainViewModel(Program.TargetDirectory, window);
 
             window.DataContext = viewModel;
-            WindowPlacement.Remember(window);
+            viewModel.IsZen = WindowPlacement.Remember(window);
             window.Opened += (_, _) => viewModel.Initialize();
             desktop.ShutdownRequested += (_, _) => viewModel.Shutdown();
             desktop.MainWindow = window;

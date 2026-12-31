@@ -227,6 +227,53 @@
                 <Setter Property="BorderBrush" Value="{StaticResource InkDimBrush}" />
             </Style>
         </ControlTheme>
+
+        <!-- The settings. The open one is lit, not underlined in a colour: a tab is nobody writing. -->
+        <ControlTheme x:Key="Tab" TargetType="TabItem">
+            <Setter Property="Foreground" Value="{StaticResource InkDimBrush}" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="Back" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="6" Padding="10,5">
+                        <ContentPresenter Content="{TemplateBinding Header}" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            </Style>
+            <Style Selector="^:selected">
+                <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+                <Style Selector="^ /template/ Border#Back">
+                    <Setter Property="Background" Value="{StaticResource RaisedBrush}" />
+                </Style>
+            </Style>
+            <Style Selector="^:focus-visible /template/ Border#Back">
+                <Setter Property="BorderBrush" Value="{StaticResource InkDimBrush}" />
+            </Style>
+        </ControlTheme>
+        <ControlTheme x:Key="Tabs" TargetType="TabControl">
+            <Setter Property="ItemContainerTheme" Value="{StaticResource Tab}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Background="{StaticResource BodyBrush}" Padding="12,8">
+                            <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+                        </Border>
+                        <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                            <ContentPresenter Name="PART_SelectedContentHost" Margin="20,4,20,20"
+                                              Content="{TemplateBinding SelectedContent}" />
+                        </ScrollViewer>
+                    </DockPanel>
+                </ControlTemplate>
+            </Setter>
+            <Setter Property="ItemsPanel">
+                <ItemsPanelTemplate>
+                    <StackPanel Orientation="Horizontal" Spacing="2" />
+                </ItemsPanelTemplate>
+            </Setter>
+        </ControlTheme>
     </Styles.Resources>
 
     <Style Selector="Window">
@@ -240,6 +287,65 @@
         <Setter Property="FontSize" Value="12" />
     </Style>
 
+    <!-- the settings -->
+    <Style Selector="StackPanel.settings">
+        <Setter Property="Spacing" Value="8" />
+    </Style>
+    <Style Selector="StackPanel.settings TextBlock.quiet">
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.title">
+        <Setter Property="FontSize" Value="15" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Margin" Value="0,16,0,-2" />
+    </Style>
+    <Style Selector="TextBlock.label">
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.quiet.indented">
+        <Setter Property="Margin" Value="20,-4,0,0" />
+    </Style>
+    <Style Selector="TextBlock.problem">
+        <Setter Property="Foreground" Value="{StaticResource NoticeBrush}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Margin" Value="2,3,0,0" />
+    </Style>
+    <Style Selector="Border.row, TextBlock.row">
+        <Setter Property="Margin" Value="0,6,0,0" />
+    </Style>
+    <Style Selector="StackPanel.settings CheckBox">
+        <Setter Property="Margin" Value="-6,0,0,0" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <Style Selector="Border.chip">
+        <Setter Property="Background" Value="{StaticResource RaisedBrush}" />
+        <Setter Property="CornerRadius" Value="14" />
+        <Setter Property="Padding" Value="12,1,2,1" />
+        <Setter Property="Margin" Value="0,0,6,6" />
+    </Style>
+    <Style Selector="ComboBox.boxed">
+        <Setter Property="Background" Value="{StaticResource PageBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        <Setter Property="PlaceholderForeground" Value="{StaticResource InkDimBrush}" />
+        <Setter Property="Height" Value="34" />
+        <Setter Property="Padding" Value="10,0" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+
+    <!-- Beside what it explains and not at the pointer. At the bottom of the screen it has no room below the
+         pointer, opens on it, and takes the click that was meant for the button. -->
+    <Style Selector="Window :is(Control)">
+        <Setter Property="ToolTip.Placement" Value="Top" />
+        <Setter Property="ToolTip.VerticalOffset" Value="-6" />
+    </Style>
+    <Style Selector="Border#ZenRow :is(Control)">
+        <Setter Property="ToolTip.VerticalOffset" Value="-12" />
+    </Style>
     <Style Selector="ToolTip">
         <Setter Property="MaxWidth" Value="320" />
         <Setter Property="FontSize" Value="12.5" />
@@ -302,18 +408,18 @@
         <Setter Property="MinWidth" Value="92" />
     </Style>
     <!-- One of the two is what comes next, and only that one is bright. They never trade places. -->
-    <Style Selector="Button.record.next, Button.copy.next">
+    <Style Selector="Button.record.next, Button.copy.next, Button.herdr.next">
         <Setter Property="Background" Value="{StaticResource InkBrush}" />
         <Setter Property="Foreground" Value="{StaticResource PageBrush}" />
     </Style>
-    <Style Selector="Button.record.next:pointerover, Button.copy.next:pointerover">
+    <Style Selector="Button.record.next:pointerover, Button.copy.next:pointerover, Button.herdr.next:pointerover">
         <Setter Property="Background" Value="White" />
     </Style>
     <Style Selector="Button.record.live, Button.record.live:pointerover">
         <Setter Property="Background" Value="{StaticResource YouBrush}" />
         <Setter Property="Foreground" Value="{StaticResource PageBrush}" />
     </Style>
-    <Style Selector="Button.record:disabled, Button.copy:disabled">
+    <Style Selector="Button.record:disabled, Button.copy:disabled, Button.herdr.next:disabled">
         <Setter Property="Background" Value="{StaticResource RaisedBrush}" />
         <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
     </Style>
@@ -349,8 +455,8 @@
         <Setter Property="BorderBrush" Value="{StaticResource InkFaintBrush}" />
         <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
     </Style>
-    <!-- Drawn in the button's own ink, and filled once it holds. -->
-    <Style Selector="Button.pin > Path">
+    <!-- Drawn in the button's own ink. The pin is filled once it holds. -->
+    <Style Selector="Button.drawn > Path, Path.stroke">
         <Setter Property="Stroke" Value="{Binding $parent[Button].Foreground}" />
         <Setter Property="StrokeThickness" Value="1.2" />
         <Setter Property="StrokeLineCap" Value="Round" />
@@ -398,6 +504,18 @@
     <Style Selector="Border.field TextBox:pointerover /template/ Border#PART_BorderElement, Border.field TextBox:focus /template/ Border#PART_BorderElement">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
+    </Style>
+
+    <!-- In the settings there are many of them and none is the one thing to look at. -->
+    <Style Selector="StackPanel.settings Border.field">
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style Selector="StackPanel.settings Border.field TextBox">
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Padding" Value="10,7" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
 
     <!-- The theme halves it on top of the colour, and this line is the only one that says what the field is for. -->

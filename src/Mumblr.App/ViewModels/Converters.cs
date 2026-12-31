@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Avalonia.Data.Converters;
 
 namespace Mumblr.App.ViewModels;
@@ -38,6 +39,9 @@ public static class Converters
 
         return Names.GetValueOrDefault(code.Trim(), code);
     }
+
+    /// <summary>Every code there is a name for, in the order of the names.</summary>
+    internal static IReadOnlyList<string> LanguageCodes => [.. Names.OrderBy(name => name.Value, StringComparer.Ordinal).Select(name => name.Key)];
 
     /// <summary>
     /// Spelled out because the app is built culture-invariant, where .NET answers "de" with "de".

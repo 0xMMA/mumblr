@@ -24,7 +24,7 @@ Claude, amber wants something from you.
 **Copy** puts the whole text on your clipboard, with one short line in front that tells the reader it
 was spoken: `Input from STT:`. An agent that knows this looks for the name you meant instead of
 believing the one it was given. The **Dictation note** checkbox under the button switches the line
-off, and `copy.note` in the settings file rewords it. It goes with the text when it leaves the window
+off, and the settings let you reword it. It goes with the text when it leaves the window
 and is never in the file.
 
 At the bottom:
@@ -39,6 +39,8 @@ At the bottom:
   the `.raw.md`.
 - **The pin** keeps the window in front of all others, so it can float over the terminal it is
   feeding. It is remembered for the next start.
+- **The button beside it** goes to [Zen mode](#zen-mode).
+- **`...`** has the [settings](settings.md), the hotkeys and the updates.
 
 <img src="assets/herdr.png" width="400" alt="The window with the pin at the bottom switched on, and To herdr next to Copy." />
 
@@ -58,13 +60,39 @@ recording first and waits for the last words: the button reads **Writing...** un
 **Sending...** from then on.
 
 The text arrives as a paste and stays in the input, and the window herdr runs in comes to the front.
-mumblr never presses Enter: you read it over there and send it yourself, with that one key. If you
-have gone to another window in the meantime, or begun something new here, you stay where you are. In a
+You read it over there and send it yourself, with Enter; mumblr presses that key only in
+[Zen mode](#zen-mode), and only if you have asked for it. If you have gone to another window in the meantime, or begun something new here, you stay where you are. In a
 terminal with several tabs the window comes to the front with the tab that was open last. What has
 arrived is cleared from the page, so that the next dictation is a message of its own; **Undo** brings
 it back. If you have added something while it was being sent, the page stays as it is. An agent that
 is waiting for an answer gets nothing, because the text would be taken for the answer. A pane without
 an agent in it gets the text as one line, so that no shell runs it line by line.
+
+### Zen mode
+
+<img src="assets/zen.png" width="320" alt="Zen mode: one row with the icon, Record and To herdr. During a recording it is red, and the icon shows what the microphone hears." />
+
+For when you do not read your words over any more. The window becomes one row without a title bar, in front
+of everything else: **Record**, **To herdr**, and nothing to distract you. During a recording all of it is red,
+and the icon at the left moves with your voice. The bright button is the one that comes next.
+
+It starts at the bottom right of the screen. Drag it by the icon or by any place that is not a button; it
+comes back to where you left it, and mumblr opens as a row again if you closed it as one. The arrows at the
+right bring the whole window back, in its old place. To close it, right-click mumblr in the taskbar.
+
+What went well is on the button and nowhere else. What did not is said in a card beside the row: a microphone
+that is gone, a pane that is waiting for an answer, a recording without words. What was sent is cleared from
+the page here too, and **Edits** in the whole window has it.
+
+**To herdr also presses Enter** is a switch in the settings, and it is off until you want it. Then the button
+carries the sign for Enter, and one press during a recording stops it, waits for the last words and sends them
+off. You do not see them first, and what a misheard word makes an agent do cannot be taken back. mumblr still
+leaves Enter to you where it would be more than a message: in a pane without an agent, where a shell would run
+the text, and when the agent has begun to ask you something, where Enter would be the answer. A recording that
+broke off is not sent at all.
+
+If herdr is not installed, the second button is **Copy**. It ends the recording, copies the text and clears the
+page, because in the row you would not see what is still on it.
 
 ## Dictating
 
@@ -81,7 +109,7 @@ Your speech becomes the text on the page. Two interchangeable backends, switchab
 detected by default (**Any language**), which handles German with English technical terms out of the
 box. When a short take in another language throws the detection off, the language picker sets the main
 language for the next recording and for spoken commands. In Realtime the other languages in its list
-(`stt.languages`) stay allowed next to the one you picked. Client side there is a deterministic
+stay allowed next to the one you picked; the settings have more to add. Client side there is a deterministic
 dictionary pass with no LLM involved (`clod code` -> `Claude Code`).
 
 ## Editing with Claude
@@ -158,7 +186,7 @@ the flash is for the one state only you can end.
 
 - No wake word and no hands-free control - you press something to record.
 - No faked keystrokes into other applications. The output is a file, the clipboard, and with herdr a
-  paste that waits for your Enter.
+  paste, which waits for your Enter unless you have switched that off for Zen mode.
 - No diarization and no long recordings. It is built for a few minutes of thinking out loud.
 - No prompt library. What Claude Code already has behind its `/` is behind this one too.
 - No cloud LLM inside the app. The only model that touches your text is the Claude Code you installed

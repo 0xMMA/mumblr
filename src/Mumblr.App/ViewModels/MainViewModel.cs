@@ -320,7 +320,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>In front of all other windows, so it can float over the terminal it is feeding.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsInFront))]
     private bool isPinned;
+
+    /// <summary>
+    /// The window is one row: Record, and where the text goes. For whoever has stopped reading it over. Where it
+    /// stands, and that it was the last shape, is remembered with the window and not in the settings.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsInFront), nameof(PressesEnter), nameof(HerdrButtonTooltip))]
+    private bool isZen;
 
     /// <summary>herdr is on this computer. Without it the window says nothing about it.</summary>
     [ObservableProperty]
@@ -332,7 +341,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>The first part of sending, when it was pressed during a take. The next take may begin in the second.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HerdrButtonText))]
+    [NotifyPropertyChangedFor(nameof(HerdrButtonText), nameof(ZenCopyButtonText))]
     private bool isAwaitingLastWords;
 
     [ObservableProperty]
@@ -394,6 +403,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>The user is speaking a command: still their voice, so still their colour.</summary>
     public bool IsSpeakingCommand => activeCommand is { IsListening: true };
 
+    /// <summary>For the one row of Zen mode, which is every band at once.</summary>
+    public bool IsYourVoice => IsRecording || IsSpeakingCommand;
+
     public bool IsClaudeWorking => activeCommand is { IsWorking: true };
 
     /// <summary>A command is under way, at whatever point of it.</summary>
@@ -412,6 +424,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(IsListening));
         OnPropertyChanged(nameof(IsSpeakingCommand));
+        OnPropertyChanged(nameof(IsYourVoice));
         OnPropertyChanged(nameof(IsClaudeWorking));
         OnPropertyChanged(nameof(IsCommandActive));
         OnPropertyChanged(nameof(CommandButtonText));
@@ -425,11 +438,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanCopy));
         OnPropertyChanged(nameof(IsCopyNext));
         OnPropertyChanged(nameof(CanSendToHerdr));
+        OnPropertyChanged(nameof(CanCopyAway));
+        OnPropertyChanged(nameof(IsHandingOverNext));
         OnPropertyChanged(nameof(CanClear));
     }
 
     private void OnCurrentEditPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        RefreshZenNotice();
         if (e.PropertyName is nameof(CommandLogItem.IsListening) or nameof(CommandLogItem.IsWorking))
             RefreshActivity();
     }
@@ -659,7 +675,53 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         (IsRecording ? "Stop, and put the whole text" : "Put the whole text")
         + " into the pane you are looking at in herdr"
         + (CopiesNote ? ", with the dictation note in front" : string.Empty)
-        + ", clear the page and go there. The text stays in the input until you press Enter.";
+        + (PressesEnter
+            ? ", and press Enter there. The agent gets it as it was heard."
+            : ", clear the page and go there. The text stays in the input until you press Enter.");
+
+    /// <summary>To herdr sends the words off as well. Said on the button, because it cannot be taken back.</summary>
+    public bool PressesEnter => IsZen && config.Zen.PressEnter;
+
+    /// <summary>In Zen mode the text goes from the take right to where it is meant for, so that is next during one.</summary>
+    public bool IsHandingOverNext => IsRecording || IsCopyNext;
+
+    public bool CanCopyAway => (IsRecording || CanCopy) && !IsCommandActive;
+
+    public string ZenCopyButtonText => IsAwaitingLastWords ? "Writing\u2026" : CopyButtonText;
+
+    public string ZenCopyButtonTooltip =>
+        (IsRecording ? "Stop, and copy the whole text" : "Copy the whole text")
+        + (CopiesNote ? ", with the dictation note in front" : string.Empty) + ". The page is empty again afterwards.";
+
+    /// <summary>The picker is not in there, so this is where to see which microphone it is.</summary>
+    public string ZenGripTooltip => $"Drag to move\n{SelectedDevice?.Name ?? "No microphone picked"}";
+
+    public bool IsInFront => IsPinned || IsZen;
+
+    /// <summary>
+    /// Zen mode has no bar and no footer. What would be missed there stands in a card beside the row: what needs
+    /// the user, and what was asked for and did not happen. That something did is on the buttons.
+    /// </summary>
+    public string ZenNotice =>
+        IsWarning ? StatusMessage
+        : FailedEdit is { } failed ? failed.Headline
+        : MessageIsFresh && messageIsAMiss ? StatusMessage
+        : string.Empty;
+
+    public bool HasZenNotice => IsZen && ZenNotice.Length > 0;
+
+    public bool ZenNoticeNeedsYou => IsWarning || FailedEdit is not null;
+
+    private CommandLogItem? FailedEdit => IsEditCardOpen && CurrentEdit is { IsFailed: true } edit ? edit : null;
+
+    private void RefreshZenNotice()
+    {
+        OnPropertyChanged(nameof(ZenNotice));
+        OnPropertyChanged(nameof(ZenNoticeNeedsYou));
+        OnPropertyChanged(nameof(HasZenNotice));
+    }
+
+    partial void OnIsEditCardOpenChanged(bool value) => RefreshZenNotice();
 
     public string PinTooltip => IsPinned ? "In front of other windows. Click to let them cover it." : "Keep this window in front of all others";
 
@@ -679,10 +741,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             OnPropertyChanged();
             OnPropertyChanged(nameof(CopyButtonTooltip));
             OnPropertyChanged(nameof(HerdrButtonTooltip));
+            OnPropertyChanged(nameof(ZenCopyButtonTooltip));
         }
     }
 
-    public string CopyNoteTooltip => $"This line goes in front of the text when it leaves the window:\n\u201C{config.Copy.ResolveNote()}\u201D\nYour own wording goes into copy.note in the settings file.";
+    public string CopyNoteTooltip => $"This line goes in front of the text when it leaves the window:\n\u201C{config.Copy.ResolveNote()}\u201D\nYour own wording goes into the settings.";
 
     /// <summary>Names the chord only while it is actually registered, so the tip never lies.</summary>
     private string Chord(string chord, string verb = "") =>
@@ -1963,7 +2026,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        IsEditCardExpiring = windowIsActive && !pointerIsOnCard;
+        // Zen mode does not show it at all.
+        IsEditCardExpiring = windowIsActive && !pointerIsOnCard && !IsZen;
         if (IsEditCardExpiring)
             editCardExpiry.Restart();
         else
@@ -2112,14 +2176,49 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // ---------------------------------------------------------------- output
 
     [RelayCommand]
-    private async Task CopyAsync()
+    private Task CopyAsync() => CopyPageAsync();
+
+    /// <summary>
+    /// Zen mode's way out for whoever has no herdr. It ends the take, as To herdr does, and clears the page:
+    /// over there nobody sees what is still on it, and it would go along with the next one.
+    /// </summary>
+    [RelayCommand]
+    private async Task CopyAwayAsync()
+    {
+        if (!CanCopyAway)
+            return;
+
+        if (IsRecording)
+        {
+            IsAwaitingLastWords = true;
+            try
+            {
+                await StopRecordingAsync();
+            }
+            finally
+            {
+                IsAwaitingLastWords = false;
+            }
+
+            // Something is missing, which is being said. What there is stays, for a second press.
+            if (isClosing || recordingFailure is not null || machine.State != SessionState.Idle)
+                return;
+        }
+
+        var copied = editor.Text;
+        if (await CopyPageAsync() && CanClear && editor.Text == copied)
+            ClearPage("Cleared the page, because its text is on the clipboard now.");
+    }
+
+    /// <summary>True when the text is on the clipboard.</summary>
+    private async Task<bool> CopyPageAsync()
     {
         // Copy was the one control left live during Commanding, and it flushes: the buffer would
         // have been written straight over the edit claude was making to the same file.
         if (machine.State == SessionState.Commanding)
         {
             WarnAboutCommand("Claude is editing the text. Wait for it to finish, or cancel it.");
-            return;
+            return false;
         }
 
         TryFlush();
@@ -2127,23 +2226,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // Nothing but the note on the clipboard would replace whatever was on it with noise.
         if (string.IsNullOrWhiteSpace(editor.Text))
         {
-            Inform("Nothing to copy yet.");
-            return;
+            Inform("Nothing to copy yet.", isAMiss: true);
+            return false;
         }
 
         if (!await editor.CopyToClipboardAsync(OutgoingText))
         {
             Warn("Another program is holding the clipboard. Try Copy again.");
-            return;
+            return false;
         }
 
         JustCopied = true;
         copiedExpiry.Restart();
         if (!IsWarning)
             Inform(CopiesNote ? "Copied, with the dictation note" : "Copied");
+        return true;
     }
 
-    partial void OnJustCopiedChanged(bool value) => OnPropertyChanged(nameof(CopyButtonText));
+    partial void OnJustCopiedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CopyButtonText));
+        OnPropertyChanged(nameof(ZenCopyButtonText));
+    }
 
     /// <summary>The text on its way to a reader who did not hear it.</summary>
     private string OutgoingText => CopiesNote ? $"{config.Copy.ResolveNote()}\n\n{editor.Text}" : editor.Text;
@@ -2159,6 +2263,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsSending = true;
         HerdrResult result;
         string sent;
+        // As it was on the button when it was pressed.
+        var pressEnter = PressesEnter;
         var (departuresBefore, commandBefore) = (departures, Composer.Text);
         // Asked while the last words are still on their way: on Windows herdr builds an SSH connection for every
         // question to another machine, and one after the other is what the wait was made of.
@@ -2193,7 +2299,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (string.IsNullOrWhiteSpace(editor.Text))
             {
                 if (!IsWarning)
-                    Inform("Nothing to send yet.");
+                    Inform("Nothing to send yet.", isAMiss: true);
                 return;
             }
 
@@ -2201,7 +2307,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var outgoing = OutgoingText;
             var target = looking is not null && departures == departuresBefore ? await looking : null;
             // Somebody who has been away may be looking at another pane by now.
-            result = await herdr.PasteAsync(outgoing, departures == departuresBefore ? target : null);
+            result = await herdr.PasteAsync(outgoing, departures == departuresBefore ? target : null, pressEnter);
         }
         finally
         {
@@ -2229,10 +2335,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // It has been sent now. That the take broke off is as true as before.
         else if (IsWarning && StatusMessage == failureUnderNotSent.Shown)
             Warn(failureUnderNotSent.Failure);
-        if (!IsWarning)
+        if (result.AwaitsEnter)
+            WarnAboutHerdr(result.Message);
+        else if (!IsWarning)
             Inform(result.Message);
 
-        // The one thing left to do is over there: Enter. Only for somebody who has been waiting for it. Whoever
+        // What is left to do is over there: Enter, or to watch what comes of it. Only for somebody who has been waiting for it. Whoever
         // has gone somewhere else is not called back, and whoever has begun something here - a take, a command,
         // half a sentence in the field - would finish it in the input over there.
         // A take that is still connecting has not changed anything else yet.
@@ -2247,7 +2355,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         else if (!IsWarning)
         {
-            Inform($"{result.Message}. Its window did not come to the front.");
+            Inform($"{result.Message}. Its window did not come to the front.", isAMiss: true);
         }
     }
 
@@ -2282,6 +2390,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     partial void OnIsPinnedChanged(bool value) => OnPropertyChanged(nameof(PinTooltip));
+
+    [RelayCommand]
+    private void ToggleZen() => IsZen = !IsZen;
+
+    partial void OnIsZenChanged(bool value)
+    {
+        RefreshZenNotice();
+
+        // What was cleared in there can be undone out here, and the time for it begins when it can be seen.
+        if (!value)
+            ExpireEditCard();
+    }
+
+    /// <summary>The cross on the card beside the row.</summary>
+    [RelayCommand]
+    private void DismissZenNotice()
+    {
+        if (FailedEdit is not null && !IsWarning)
+            CloseEditCard();
+
+        IsWarning = false;
+        MessageIsFresh = false;
+    }
 
     /// <summary>
     /// An empty page for the next thought. A step like any edit: it stands in the history and can be
@@ -2560,8 +2691,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CopiesNote));
         OnPropertyChanged(nameof(CopyNoteTooltip));
         OnPropertyChanged(nameof(CopyButtonTooltip));
+        OnPropertyChanged(nameof(PressesEnter));
         OnPropertyChanged(nameof(HerdrButtonTooltip));
+        OnPropertyChanged(nameof(ZenCopyButtonTooltip));
         suppressConfigSave = false;
+
+        ConfigChanged?.Invoke();
 
         if (preReleasesBefore != GetsPreReleases)
         {
@@ -2582,10 +2717,48 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    /// <summary>The settings are not what they were, and it was not the settings window that changed them.</summary>
+    internal event Action? ConfigChanged;
+
+    public SettingsViewModel OpenSettings() => new(this, () => config, ChangeSetting);
+
+    /// <summary>
+    /// A change out of the settings window. Unlike a reload it does not wait for a take to end, because it brings
+    /// no other microphone. Only the hotkeys wait for a command to end: reinstalling the hook under a key that is
+    /// held down loses its release.
+    /// </summary>
+    private void ChangeSetting(Action<MumblrConfig> change)
+    {
+        var keysBefore = Keys();
+        SaveSetting(change);
+
+        postProcessor = new TextPostProcessor(config.Dictionary);
+        suppressConfigSave = true;
+        RefreshLanguages();
+        suppressConfigSave = false;
+
+        OnPropertyChanged(nameof(CopyNoteTooltip));
+        OnPropertyChanged(nameof(PressesEnter));
+        OnPropertyChanged(nameof(HerdrButtonTooltip));
+
+        if (keysBefore == Keys())
+            return;
+
+        OnPropertyChanged(nameof(HotkeySwitchTooltip));
+        if (CanToggleHotkeys)
+            ApplyHotkeys();
+        else
+            configReloadPending = true;
+
+        (string, string, string, string) Keys() =>
+            (config.Hotkeys.ToggleRecording, config.Hotkeys.CommandHoldKey, config.Hotkeys.Copy, config.Hotkeys.RevertCommand);
+    }
+
     partial void OnSelectedDeviceChanged(AudioDeviceInfo? value)
     {
         OnPropertyChanged(nameof(MicrophoneTooltip));
         OnPropertyChanged(nameof(TraceTooltip));
+        OnPropertyChanged(nameof(ZenGripTooltip));
 
         if (suppressConfigSave || value is null)
             return;
@@ -2689,7 +2862,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(RecordButtonText));
         OnPropertyChanged(nameof(RecordButtonTooltip));
         OnPropertyChanged(nameof(HerdrButtonTooltip));
+        OnPropertyChanged(nameof(ZenCopyButtonTooltip));
         OnPropertyChanged(nameof(PageHint));
+        OnPropertyChanged(nameof(IsYourVoice));
     }
 
     partial void OnIsCommandingChanged(bool value)
@@ -2706,6 +2881,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             newValue.PropertyChanged += OnCurrentEditPropertyChanged;
 
         RefreshActivity();
+        RefreshZenNotice();
     }
 
     partial void OnDocumentPathChanged(string value)
@@ -2721,6 +2897,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void RefreshFooter()
     {
+        RefreshZenNotice();
         OnPropertyChanged(nameof(FooterText));
         OnPropertyChanged(nameof(FooterTooltip));
     }
@@ -2810,16 +2987,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Something happened. Said once, in the footer, for a few seconds.</summary>
-    private void Inform(string message)
+    /// <param name="isAMiss">What was asked for did not happen, which Zen mode has to say as well.</param>
+    private void Inform(string message, bool isAMiss = false)
     {
         if (BrokenFileIsOnShow)
             return;
 
+        messageIsAMiss = isAMiss;
         StatusMessage = message;
         IsWarning = false;
         MessageIsFresh = true;
         messageExpiry.Restart();
     }
+
+    private bool messageIsAMiss;
 
     /// <summary>
     /// The one warning that outlasts everything that happens after it: until the file is fixed no setting
