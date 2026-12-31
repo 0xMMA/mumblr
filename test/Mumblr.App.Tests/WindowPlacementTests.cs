@@ -58,6 +58,29 @@ public sealed class WindowPlacementTests : IDisposable
     public void A_row_whose_monitor_is_gone_has_no_place_to_go_back_to() =>
         WindowShape.Reachable(new(-900, 400), [(Main, 1)]).ShouldBeNull();
 
+    [Fact]
+    public void A_row_stands_above_the_ones_that_are_there_already()
+    {
+        ScreenPoint place = new(2224, 1330);
+        PixelRect Row(int y) => new(2224, y, 320, 54);
+
+        WindowShape.BesideOthers(place, [(Main, 1)], []).ShouldBe(place);
+        WindowShape.BesideOthers(place, [(Main, 1)], [Row(1330)]).ShouldBe(new ScreenPoint(2224, 1268));
+        WindowShape.BesideOthers(place, [(Main, 1)], [Row(1260), Row(1330)]).ShouldBe(new ScreenPoint(2224, 1198));
+        WindowShape.BesideOthers(place, [(Main, 1)], [new(0, 0, 320, 54)]).ShouldBe(place);
+        WindowShape.BesideOthers(new(2224, 20), [(Main, 1)], [Row(20)]).ShouldBe(new ScreenPoint(2224, 20), "there is nothing above");
+    }
+
+    [Fact]
+    public void A_window_that_was_never_a_row_leaves_its_place_to_the_others()
+    {
+        WindowPlacement mine = new(10, 20, 480, 800, Zen: new(1, 1)), file = new(0, 0, 480, 800, Zen: new(700, 400));
+
+        mine.WithTheirRow(file, hasBeenZen: false).ShouldBe(mine with { Zen = new(700, 400) });
+        mine.WithTheirRow(file, hasBeenZen: true).ShouldBe(mine);
+        mine.WithTheirRow(null, hasBeenZen: false).ShouldBe(mine);
+    }
+
     [Theory]
     [InlineData("{ not json")]
     [InlineData("{}")]

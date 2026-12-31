@@ -1,9 +1,11 @@
 using System;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Mumblr.App.ViewModels;
 
 namespace Mumblr.App.Views;
@@ -14,7 +16,7 @@ namespace Mumblr.App.Views;
 /// </summary>
 public partial class SettingsWindow : Window
 {
-    private const int HotkeysTab = 3;
+    private const int WordsTab = 0, HotkeysTab = 3;
 
     public SettingsWindow()
     {
@@ -26,24 +28,46 @@ public partial class SettingsWindow : Window
         Closing += OnClosing;
         Closed += (_, _) => ViewModel?.Dispose();
 
-        var languages = this.FindControl<ComboBox>("AddLanguage")!;
-        languages.AddHandler(KeyDownEvent, OpenInsteadOfChoosing, RoutingStrategies.Tunnel);
-        languages.SelectionChanged += (_, _) =>
+        LetTheListChoose(this.FindControl<ComboBox>("AddLanguage")!);
+    }
+
+    /// <summary>
+    /// Every choice in this box adds a language, so only one that was meant counts: a click on an entry, or Enter.
+    /// A letter, the wheel or an arrow chooses too, on the closed box and in the open list.
+    /// </summary>
+    private void LetTheListChoose(ComboBox box)
+    {
+        var isMeant = false;
+        box.DropDownOpened += (_, _) => isMeant = false;
+        box.AddHandler(KeyDownEvent, (_, e) =>
         {
-            // A letter or the wheel on the closed box. Every one of them would add a language.
-            if (!languages.IsDropDownOpen && languages.SelectedItem is not null)
-                Dispatcher.UIThread.Post(() => languages.SelectedItem = null);
+            if (box.IsDropDownOpen)
+            {
+                isMeant = e.Key is Key.Enter or Key.Space;
+            }
+            else if (e.Key is Key.Down or Key.Up)
+            {
+                box.IsDropDownOpen = true;
+                e.Handled = true;
+            }
+        }, RoutingStrategies.Tunnel);
+        box.AddHandler(PointerReleasedEvent, (_, e) =>
+            isMeant = box.IsDropDownOpen && (e.Source as Visual)?.FindAncestorOfType<ComboBoxItem>(includeSelf: true) is not null, RoutingStrategies.Tunnel);
+        box.SelectionChanged += (_, _) =>
+        {
+            if (!box.IsDropDownOpen && box.SelectedItem is not null)
+                Dispatcher.UIThread.Post(() => box.SelectedItem = null);
         };
-        languages.DropDownClosed += (_, _) =>
+        box.DropDownClosed += (_, _) =>
         {
-            if (languages.SelectedItem is not string code)
-                return;
+            var code = isMeant ? box.SelectedItem as string : null;
 
             // Not from inside the box's own change: the list it chooses from is about to be another one.
             Dispatcher.UIThread.Post(() =>
             {
-                languages.SelectedItem = null;
-                ViewModel?.AddLanguageCommand.Execute(code);
+                box.SelectedItem = null;
+                if (code is not null)
+                    ViewModel?.AddLanguageCommand.Execute(code);
             });
         };
     }
@@ -52,27 +76,24 @@ public partial class SettingsWindow : Window
 
     private void Save() => ViewModel?.Save();
 
-    private static void OpenInsteadOfChoosing(object? sender, KeyEventArgs e)
-    {
-        if (sender is not ComboBox { IsDropDownOpen: false } box || e.Key is not (Key.Down or Key.Up))
-            return;
-
-        box.IsDropDownOpen = true;
-        e.Handled = true;
-    }
-
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
-        var hasBeenSaid = ViewModel is { HasKeyProblem: true };
+        var tabs = this.FindControl<TabControl>("Tabs")!;
+        var seen = ProblemTab is { } tab && tab == tabs.SelectedIndex;
         Save();
 
-        // A hotkey that cannot be used is not saved, and closing would hide that. Once it has been seen, it closes.
-        if (hasBeenSaid || ViewModel is not { HasKeyProblem: true } || e.CloseReason != WindowCloseReason.WindowClosing)
+        // What cannot be used is not saved, and closing would hide that. Once it has been seen, it closes.
+        if (seen || ProblemTab is not { } problem || e.CloseReason != WindowCloseReason.WindowClosing)
             return;
 
         e.Cancel = true;
-        this.FindControl<TabControl>("Tabs")!.SelectedIndex = HotkeysTab;
+        tabs.SelectedIndex = problem;
     }
+
+    private int? ProblemTab =>
+        ViewModel is { HasKeyProblem: true } ? HotkeysTab
+        : ViewModel is { ReplacementsNotice.Length: > 0 } ? WordsTab
+        : null;
 
     protected override void OnKeyDown(KeyEventArgs e)
     {

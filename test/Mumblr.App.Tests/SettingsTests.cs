@@ -141,15 +141,61 @@ public sealed class SettingsTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void The_same_word_twice_is_the_later_one()
+    public void The_same_word_twice_waits_until_one_of_them_is_gone()
     {
         var settings = viewModel.OpenSettings();
-
         settings.Replacements[^1].Heard = "Cloud Code";
         settings.Replacements[^2].Meant = "Claude";
         settings.Save();
+        settings.ReplacementsNotice.ShouldStartWith("\u201CCloud Code\u201D is there twice.");
+        File.Dictionary["cloud code"].ShouldBe("Claude Code");
 
+        settings.RemoveReplacementCommand.Execute(settings.Replacements[0]);
+
+        settings.ReplacementsNotice.ShouldBeEmpty();
         File.Dictionary.ShouldBe(new Dictionary<string, string> { ["\u00E4hm"] = "", ["Cloud Code"] = "Claude" });
+    }
+
+    [AvaloniaFact]
+    public void A_double_that_is_taken_back_leaves_what_was_there()
+    {
+        var settings = viewModel.OpenSettings();
+        settings.Replacements[^1].Heard = "cloud code";
+        settings.Replacements[^2].Meant = "Claude";
+        settings.Save();
+
+        settings.RemoveReplacementCommand.Execute(settings.Replacements[^2]);
+
+        File.Dictionary.ShouldBe(new Dictionary<string, string> { ["cloud code"] = "Claude Code", ["\u00E4hm"] = "" });
+    }
+
+    [AvaloniaFact]
+    public void Two_replacements_can_trade_their_words()
+    {
+        AnotherWindowWrites(c => c.Dictionary = new() { ["aa"] = "x", ["bb"] = "y" });
+        viewModel.OnConfigFileChanged();
+        var settings = viewModel.OpenSettings();
+
+        settings.Replacements[0].Heard = "bb";
+        settings.Save();
+        settings.Replacements[1].Heard = "aa";
+        settings.Save();
+
+        File.Dictionary.ShouldBe(new Dictionary<string, string> { ["bb"] = "x", ["aa"] = "y" });
+        settings.Replacements.Count(row => !row.IsEmpty).ShouldBe(2);
+    }
+
+    [AvaloniaFact]
+    public void A_keyterm_with_a_space_in_the_file_can_be_removed()
+    {
+        AnotherWindowWrites(c => c.Keyterms = ["Aspire ", "herdr"]);
+        viewModel.OnConfigFileChanged();
+        var settings = viewModel.OpenSettings();
+
+        settings.Keyterms.Text = "herdr";
+        settings.Save();
+
+        File.Keyterms.ShouldBe(["herdr"]);
     }
 
     [AvaloniaFact]
@@ -277,7 +323,7 @@ public sealed class SettingsTests : IDisposable
     public void Two_actions_cannot_have_the_same_key_but_can_trade()
     {
         var settings = viewModel.OpenSettings();
-        var (record, copy) = (settings.RecordKey.Text, settings.CopyKey.Text);
+        var (record, copy, starts) = (settings.RecordKey.Text, settings.CopyKey.Text, hotkeys.Starts);
 
         settings.RecordKey.Text = "Alt+Ctrl+c";
         settings.Save();
@@ -287,6 +333,7 @@ public sealed class SettingsTests : IDisposable
         settings.CopyKey.Text = record;
         settings.Save();
         settings.RecordKey.HasProblem.ShouldBeFalse();
+        hotkeys.Starts.ShouldBe(starts + 1, "in between both would have been the same");
         File.Hotkeys.ToggleRecording.ShouldBe(copy);
         File.Hotkeys.Copy.ShouldBe(record);
     }
@@ -482,6 +529,12 @@ public sealed class SettingsTests : IDisposable
         settings.UndoKey.HasProblem.ShouldBeTrue();
         ((TabItem)settingsWindow.FindControl<TabControl>("Tabs")!.SelectedItem!).Header.ShouldBe("Hotkeys");
 
+        // Gone on to another tab by now, and it was said behind that.
+        settings.CopyKey.Text = "Strg+C";
+        settingsWindow.FindControl<TabControl>("Tabs")!.SelectedIndex = 4;
+        settingsWindow.Close();
+        settingsWindow.IsVisible.ShouldBeTrue();
+
         settingsWindow.Close();
         settingsWindow.IsVisible.ShouldBeFalse("it has been seen");
     }
@@ -526,6 +579,18 @@ public sealed class SettingsTests : IDisposable
         Press(PhysicalKey.Escape);
         await SettleAsync();
         settingsWindow.IsVisible.ShouldBeTrue("Escape was for the list");
+        File.Stt.Languages.ShouldBe(["de", "en"]);
+
+        Press(PhysicalKey.ArrowDown);
+        await SettleAsync();
+        // The box takes letters that follow each other for one word.
+        await Task.Delay(1200, TestContext.Current.CancellationToken);
+        settingsWindow.KeyTextInput("p");
+        await SettleAsync();
+        box.SelectedItem.ShouldBe("pl");
+        Press(PhysicalKey.Escape);
+        await SettleAsync();
+        box.SelectedItem.ShouldBeNull();
         File.Stt.Languages.ShouldBe(["de", "en"]);
 
         Press(PhysicalKey.ArrowDown);

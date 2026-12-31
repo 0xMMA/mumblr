@@ -6,6 +6,7 @@ using Avalonia.VisualTree;
 using Mumblr.App.ViewModels;
 using Mumblr.App.Views;
 using Mumblr.Core.Config;
+using Mumblr.Core.Hotkeys;
 using Mumblr.Core.Stt;
 
 namespace Mumblr.App.Tests;
@@ -18,6 +19,7 @@ public sealed class ZenModeTests : IDisposable
     private readonly FakeSttEngineFactory engines = new();
     private readonly FakeClaudeRunner claude = new();
     private readonly FakeHotkeyService hotkeys = new();
+    private readonly FakeCapture capture = new();
     private readonly FakeHerdr herdr = new() { Installed = true };
     private readonly ConfigStore store;
     private MainWindow? window;
@@ -47,7 +49,7 @@ public sealed class ZenModeTests : IDisposable
     {
         window = new MainWindow();
         viewModel = new MainViewModel(
-            workspace, window, store, new FakeDeviceEnumerator(), new FakeCapture(), hotkeys, claude, engines, new FakeUpdateService(),
+            workspace, window, store, new FakeDeviceEnumerator(), capture, hotkeys, claude, engines, new FakeUpdateService(),
             skills: new FakeSkills(), fileWatcherFactory: (_, _, _) => new NoWatcher(), herdr: herdr)
         {
             ShowHerdr = _ => true,
@@ -136,7 +138,7 @@ public sealed class ZenModeTests : IDisposable
     {
         window = new MainWindow();
         viewModel = new MainViewModel(
-            workspace, window, store, new FakeDeviceEnumerator(), new FakeCapture(), hotkeys, claude, engines, new FakeUpdateService(),
+            workspace, window, store, new FakeDeviceEnumerator(), capture, hotkeys, claude, engines, new FakeUpdateService(),
             skills: new FakeSkills(), fileWatcherFactory: (_, _, _) => new NoWatcher(), herdr: herdr);
         window.DataContext = viewModel;
         window.Shape.Full = new(40, 30, 500, 640);
@@ -400,6 +402,139 @@ public sealed class ZenModeTests : IDisposable
         viewModel.IsEditCardExpiring.ShouldBeTrue();
         viewModel.RevertLastCommandCommand.Execute(null);
         window.Text.ShouldBe("Bau das um.");
+    }
+
+    [AvaloniaFact]
+    public async Task Text_nobody_sees_is_mentioned_before_it_goes_along()
+    {
+        var (window, viewModel) = await OpenAsync(zen: false);
+        window.Text = "Von vorhin.";
+        await SettleAsync();
+
+        viewModel.IsZen = true;
+        viewModel.ZenNotice.ShouldBe("There is text on the page. It goes along with what you say next.");
+        viewModel.ZenNoticeNeedsYou.ShouldBeFalse();
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        viewModel.HasZenNotice.ShouldBeFalse();
+
+        hotkeys.Trigger(HotkeyAction.RevertCommand);
+        await SettleAsync();
+        window.Text.ShouldBe("Von vorhin.");
+        viewModel.ZenNotice.ShouldBe("Your text is back on the page. It goes along with what you say next.");
+
+        window.Text = "";
+        await SettleAsync();
+        hotkeys.Trigger(HotkeyAction.RevertCommand);
+        await SettleAsync();
+        viewModel.ZenNotice.ShouldBe("Nothing to undo.");
+    }
+
+    [AvaloniaFact]
+    public async Task It_is_mentioned_after_the_warning_that_was_in_its_place()
+    {
+        herdr.Result = new(false, "herdr is not running.");
+        var (window, viewModel) = await OpenAsync(zen: false);
+        window.Text = "Von vorhin.";
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        viewModel.IsZen = true;
+        viewModel.ZenNotice.ShouldStartWith("herdr is not running");
+
+        viewModel.DismissZenNoticeCommand.Execute(null);
+        viewModel.ZenNotice.ShouldStartWith("There is text on the page.");
+
+        viewModel.DismissZenNoticeCommand.Execute(null);
+        viewModel.HasZenNotice.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task The_copy_key_leaves_an_empty_page_as_the_button_does()
+    {
+        var (window, viewModel) = await OpenAsync();
+        await DictateAsync("Bau das um.");
+        var words = engines.Last!.StopGate = new();
+
+        hotkeys.Trigger(HotkeyAction.Copy);
+        hotkeys.Trigger(HotkeyAction.Copy);
+        await SettleAsync();
+        words.SetResult();
+        await SettleAsync();
+
+        viewModel.IsRecording.ShouldBeFalse();
+        viewModel.ZenCopyButtonText.ShouldBe("Copied");
+        window.Text.ShouldBeEmpty();
+        viewModel.HasZenNotice.ShouldBeFalse("the second press came too early to mean anything");
+    }
+
+    [AvaloniaFact]
+    public async Task Nothing_to_copy_does_not_take_the_place_of_a_warning()
+    {
+        herdr.Result = new(false, "herdr is not running.");
+        var (window, viewModel) = await OpenAsync();
+        await DictateAsync("Bau das um.");
+        await viewModel.SendToHerdrCommand.ExecuteAsync(null);
+        window.Text = "";
+        await SettleAsync();
+
+        await viewModel.CopyCommand.ExecuteAsync(null);
+
+        viewModel.ZenNotice.ShouldStartWith("herdr is not running");
+    }
+
+    [AvaloniaFact]
+    public async Task A_copy_that_an_edit_got_ahead_of_is_still_said_when_the_edit_is_done()
+    {
+        herdr.Installed = false;
+        var (window, viewModel) = await OpenAsync();
+        await DictateAsync("Bau das um.");
+        var words = engines.Last!.StopGate = new();
+        claude.FileContentAfterRun = "Bau das bitte um.";
+
+        var copying = viewModel.CopyAwayCommand.ExecuteAsync(null);
+        await SettleAsync();
+        hotkeys.PressCommandKey();
+        await SettleAsync();
+        words.SetResult();
+        await copying;
+        await SettleAsync();
+        capture.Emit(new byte[640]);
+        hotkeys.ReleaseCommandKey();
+        for (var i = 0; i < 50 && (viewModel.IsCommandActive || viewModel.IsCommanding); i++)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+            await SettleAsync();
+        }
+
+        window.Text.ShouldBe("Bau das bitte um.");
+        viewModel.ZenNotice.ShouldStartWith("Not copied, because an edit started first.");
+
+        await viewModel.CopyAwayCommand.ExecuteAsync(null);
+        window.Text.ShouldBeEmpty();
+        viewModel.HasZenNotice.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task The_row_says_which_window_it_is()
+    {
+        var (_, viewModel) = await OpenAsync();
+
+        viewModel.ZenGripTooltip.ShouldStartWith($"{Path.GetFileName(workspace)} - mumblr");
+    }
+
+    [AvaloniaFact]
+    public async Task Making_room_for_another_row_is_not_where_it_belongs()
+    {
+        var (window, viewModel) = await OpenAsync(zen: false);
+        window.Shape.Zen = new(300, 200);
+        window.Shape.OtherRows = () => [new(300, 200, 320, 54)];
+
+        viewModel.IsZen = true;
+        await SettleAsync();
+        window.Position.ShouldBe(new PixelPoint(300, 138));
+        window.Shape.Now!.Zen.ShouldBe(new(300, 200));
+
+        window.Position = new(310, 90);
+        await SettleAsync();
+        window.Shape.Now!.Zen.ShouldBe(new(310, 90), "that was the user");
     }
 
     // ---------------------------------------------------------------- without herdr

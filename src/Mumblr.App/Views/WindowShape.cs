@@ -57,15 +57,18 @@ internal sealed class WindowShape
         InZen = IsZen,
     };
 
+    private ScreenPoint? steppedAside;
+
     private void Follow()
     {
         if (window is not { IsVisible: true, WindowState: WindowState.Normal })
             return;
 
-        if (IsZen)
-            Zen = new(window.Position.X, window.Position.Y);
-        else
+        if (!IsZen)
             Full = Here();
+        // Where it had to go because of another row is not where somebody wants it.
+        else if (new ScreenPoint(window.Position.X, window.Position.Y) is var here && here != steppedAside)
+            (Zen, steppedAside) = (here, null);
     }
 
     private WindowPlacement Here() => new(window.Position.X, window.Position.Y, window.Width, window.Height);
@@ -100,8 +103,9 @@ internal sealed class WindowShape
         var corner = here is null ? (ScreenPoint?)null : CornerOf(here.WorkingArea, here.Scaling);
         if (((Zen is { } last ? Reachable(last, screens) : null) ?? corner) is { } place)
         {
-            place = BesideOthers(place, screens, OtherRows());
-            window.Position = new(place.X, place.Y);
+            var free = BesideOthers(place, screens, OtherRows());
+            steppedAside = free == place ? null : free;
+            window.Position = new(free.X, free.Y);
         }
     }
 

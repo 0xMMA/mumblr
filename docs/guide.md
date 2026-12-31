@@ -96,7 +96,8 @@ herdr, which does not recognise every dialog: a one-time notice of Claude Code c
 done. A recording that broke off is not sent at all.
 
 If herdr is not installed, the second button is **Copy**. It ends the recording, copies the text and clears the
-page, because in the row you would not see what is still on it.
+page, because in the row you would not see what is still on it. The hotkey for copying does the same there,
+with herdr or without.
 
 ## Dictating
 

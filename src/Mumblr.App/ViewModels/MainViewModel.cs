@@ -2174,10 +2174,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         // By the hotkey, with no page to see it on.
-        if (IsZen)
-            Inform($"Undone: {entry.CommandText}. {GoesAlong}", isAMiss: true);
+        if (IsZen && entry.TextAfter.Length == 0 && !string.IsNullOrWhiteSpace(restored))
+            Inform($"Your text is back on the page. {GoesAlong}{note}", isAMiss: true);
         else
-            Inform($"Undone: {entry.CommandText}{(note.Length > 0 ? "." : string.Empty)}{note}");
+            Inform($"Undone: {entry.CommandText}{(note.Length > 0 ? "." : string.Empty)}{note}", isAMiss: IsZen);
     }
 
     // ---------------------------------------------------------------- output
@@ -2213,7 +2213,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             if (machine.State != SessionState.Idle || IsCommandActive)
             {
-                WarnAboutCommand("Not copied, because an edit started first. Press Copy again when it is done.");
+                // Not a warning about the command: that would be over with the edit it is about.
+                Warn("Not copied, because an edit started first. Press Copy again when it is done.");
+                warningIsAboutCopy = true;
                 return;
             }
         }
@@ -2252,6 +2254,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         JustCopied = true;
         copiedExpiry.Restart();
+        if (warningIsAboutCopy)
+            IsWarning = false;
         if (!IsWarning)
             Inform(CopiesNote ? "Copied, with the dictation note" : "Copied");
         return true;
@@ -2412,13 +2416,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         RefreshZenNotice();
 
-        // Only the page shows it, and what is sent from here on is all of it.
-        if (value && CharacterCount > 0 && !IsRecording && !IsWarning)
-            Inform($"There is text on the page. {GoesAlong}", isAMiss: true);
+        MentionText();
 
         // What was cleared in there can be undone out here, and the time for it begins when it can be seen.
         if (!value)
             ExpireEditCard();
+    }
+
+    /// <summary>Only the page shows it, and what is sent from the row is all of it.</summary>
+    private void MentionText()
+    {
+        if (IsZen && CharacterCount > 0 && !IsRecording && !IsWarning)
+            Inform($"There is text on the page. {GoesAlong}", isAMiss: true);
     }
 
     private const string GoesAlong = "It goes along with what you say next.";
@@ -2430,8 +2439,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (FailedEdit is not null && !IsWarning)
             CloseEditCard();
 
+        var wasWarning = IsWarning;
         IsWarning = false;
         MessageIsFresh = false;
+
+        // There was no room for it while the warning stood there.
+        if (wasWarning)
+            MentionText();
     }
 
     /// <summary>
@@ -2963,7 +2977,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 break;
             case HotkeyAction.Copy:
                 // As the button does it there: nobody would see that the page still has it.
-                _ = IsZen ? CopyAwayAsync() : CopyAsync();
+                if (!IsZen)
+                    _ = CopyAsync();
+                else if (CopyAwayCommand.CanExecute(null))
+                    _ = CopyAwayCommand.ExecuteAsync(null);
                 break;
             case HotkeyAction.RevertCommand:
                 RevertLastCommand();
@@ -3032,7 +3049,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool messageIsAMiss;
 
     /// <summary>
-    /// The one warning that outlasts everything that happens after it: until the file is fixed no setting
+    /// The one warning that no message takes away, only another warning: until the file is fixed no setting
     /// is kept, and nothing else in the window shows it. The user can still dismiss it.
     /// </summary>
     private bool BrokenFileIsOnShow => configBroken && IsWarning;
@@ -3054,6 +3071,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsWarning = true;
         warningIsAboutCommand = false;
         warningIsAboutHerdr = false;
+        warningIsAboutCopy = false;
     }
 
     /// <summary>
@@ -3082,6 +3100,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Answered by the next one that arrives, for the same reason.</summary>
     private bool warningIsAboutHerdr;
+
+    private bool warningIsAboutCopy;
 
     [RelayCommand]
     private void DismissWarning() => IsWarning = false;
