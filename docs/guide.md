@@ -77,19 +77,23 @@ of everything else: **Record**, **To herdr**, and nothing to distract you. Durin
 and the icon at the left moves with your voice. The bright button is the one that comes next.
 
 It starts at the bottom right of the screen. Drag it by the icon or by any place that is not a button; it
-comes back to where you left it, and mumblr opens as a row again if you closed it as one. The arrows at the
-right bring the whole window back, in its old place. To close it, right-click mumblr in the taskbar.
+comes back to where you left it, and mumblr opens as a row again if you closed it as one and no other mumblr
+is running. The arrows at the right bring the whole window back, in its old place. To close it, right-click
+mumblr in the taskbar. A second row goes above the first; rest the pointer on the icon to see which folder it
+belongs to.
 
 What went well is on the button and nowhere else. What did not is said in a card beside the row: a microphone
-that is gone, a pane that is waiting for an answer, a recording without words. What was sent is cleared from
-the page here too, and **Edits** in the whole window has it.
+that is gone, a pane that is waiting for an answer, nothing to send yet. It also tells you when there is
+text on the page already, because that goes along. What was sent is cleared from the page here too, and
+**Edits** in the whole window has it.
 
 **To herdr also presses Enter** is a switch in the settings, and it is off until you want it. Then the button
 carries the sign for Enter, and one press during a recording stops it, waits for the last words and sends them
 off. You do not see them first, and what a misheard word makes an agent do cannot be taken back. mumblr still
 leaves Enter to you where it would be more than a message: in a pane without an agent, where a shell would run
-the text, and when the agent has begun to ask you something, where Enter would be the answer. A recording that
-broke off is not sent at all.
+the text, and when the agent has begun to ask you something, where Enter would be the answer. It knows that from
+herdr, which does not recognise every dialog: a one-time notice of Claude Code can look like an agent that is
+done. A recording that broke off is not sent at all.
 
 If herdr is not installed, the second button is **Copy**. It ends the recording, copies the text and clears the
 page, because in the row you would not see what is still on it.

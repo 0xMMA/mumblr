@@ -31,6 +31,7 @@ public readonly record struct HotkeyDefinition(HotkeyModifiers Modifiers, int Vi
 
         var modifiers = HotkeyModifiers.None;
         int? key = null;
+        var name = string.Empty;
 
         foreach (var part in parts)
         {
@@ -43,7 +44,7 @@ public readonly record struct HotkeyDefinition(HotkeyModifiers Modifiers, int Vi
                 default:
                     if (key is not null || !TryParseKey(part, out var parsed))
                         return false;
-                    key = parsed;
+                    (key, name) = (parsed, part);
                     break;
             }
         }
@@ -51,7 +52,7 @@ public readonly record struct HotkeyDefinition(HotkeyModifiers Modifiers, int Vi
         if (key is null)
             return false;
 
-        hotkey = new HotkeyDefinition(modifiers, key.Value, Normalize(modifiers, parts[^1]));
+        hotkey = new HotkeyDefinition(modifiers, key.Value, Normalize(modifiers, name));
         return true;
     }
 

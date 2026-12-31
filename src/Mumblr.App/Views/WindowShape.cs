@@ -43,6 +43,12 @@ internal sealed class WindowShape
 
     public ScreenPoint? Zen { get; set; }
 
+    /// <summary>This window has stood as a row, so <see cref="Zen"/> is its own word and not what the file said.</summary>
+    public bool HasBeenZen { get; private set; }
+
+    /// <summary>Where the rows of other mumblr windows are. They look alike, and one on top of another is one.</summary>
+    internal Func<IReadOnlyList<PixelRect>> OtherRows { get; set; } = () => [];
+
     /// <summary>All of it, to be written down.</summary>
     public WindowPlacement? Now => Full is null ? null : Full with
     {
@@ -81,7 +87,7 @@ internal sealed class WindowShape
         Full = (Full ?? Here()) with { Maximized = window.WindowState == WindowState.Maximized };
         var screens = Screens();
         var here = window.Screens.ScreenFromWindow(window) ?? window.Screens.Primary;
-        IsZen = true;
+        IsZen = HasBeenZen = true;
 
         window.WindowState = WindowState.Normal;
         window.WindowDecorations = WindowDecorations.None;
@@ -92,10 +98,11 @@ internal sealed class WindowShape
         window.WindowStartupLocation = WindowStartupLocation.Manual;
 
         var corner = here is null ? (ScreenPoint?)null : CornerOf(here.WorkingArea, here.Scaling);
-        if ((Zen is { } last ? Reachable(last, screens) : null) is { } there)
-            window.Position = new(there.X, there.Y);
-        else if (corner is { } spot)
-            window.Position = new(spot.X, spot.Y);
+        if (((Zen is { } last ? Reachable(last, screens) : null) ?? corner) is { } place)
+        {
+            place = BesideOthers(place, screens, OtherRows());
+            window.Position = new(place.X, place.Y);
+        }
     }
 
     private void Grow()
@@ -111,7 +118,7 @@ internal sealed class WindowShape
         (Full! with { Maximized = false }).ApplyTo(window, sizeOnly: false);
 
         // Its monitor is gone, and out of a corner it would grow over the edge.
-        if (!Full.IsReachable(Screens().Select(screen => screen.Area)) && window.Screens.ScreenFromWindow(window) is { } screen)
+        if (!Full.IsReachable(window.Screens.All.Select(screen => screen.WorkingArea)) && window.Screens.ScreenFromWindow(window) is { } screen)
             window.Position = screen.WorkingArea.Position;
 
         if (!Full.Maximized)
@@ -132,6 +139,22 @@ internal sealed class WindowShape
         var size = PixelSize.FromSize(ZenSize, scaling);
         var margin = (int)(Margin * scaling);
         return new(area.Right - size.Width - margin, area.Bottom - size.Height - margin);
+    }
+
+    /// <summary>The same place, or as far above it as it takes to cover no other row.</summary>
+    internal static ScreenPoint BesideOthers(ScreenPoint place, IReadOnlyList<(PixelRect Area, double Scaling)> screens, IReadOnlyList<PixelRect> others)
+    {
+        var (area, scaling) = screens.FirstOrDefault(screen => screen.Area.Contains(new PixelPoint(place.X, place.Y)));
+        if (scaling <= 0)
+            return place;
+
+        var row = new PixelRect(new PixelPoint(place.X, place.Y), PixelSize.FromSize(ZenSize, scaling));
+        var gap = (int)(8 * scaling);
+        while (others.Where(other => other.Intersects(row)).ToList() is { Count: > 0 } below)
+            row = row.WithY(below.Min(other => other.Y) - row.Height - gap);
+
+        // Nothing free up to the top. Then it is as it would have been.
+        return row.Y < area.Y ? place : new(row.X, row.Y);
     }
 
     /// <summary>

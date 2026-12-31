@@ -10,11 +10,13 @@ release.
   comes back to that place, also after a restart. The arrows at its end bring the whole window back. Without
   herdr there is **Copy** in its place, which ends the recording and clears the page as well.
 - **To herdr can press Enter for you**, in Zen mode and only if you switch it on in the settings. The button
-  shows it then. Your words go to the agent as they were heard. A pane without an agent never gets an Enter,
-  and neither does one that is asking you something.
+  shows it then. Your words go to the agent as they were heard. A pane without an agent gets no Enter, and
+  neither does one that is asking you something, as far as herdr can tell.
 - **Settings have a window.** Keyterms, replacements, languages, the dictation note, Zen mode, hotkeys and
   Claude's model, under **Settings** in the `...` menu, without JSON. Everything is saved as you go. The file is
   still there and has a few more.
+- Tooltips stand beside what they explain. At the bottom of the screen they could open under the pointer and
+  take the click.
 
 ## 0.4.1
 

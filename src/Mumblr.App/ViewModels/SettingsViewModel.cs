@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Mumblr.Core.Config;
@@ -27,12 +26,14 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         (Main, this.config, this.change) = (main, config, change);
 
-        Keyterms = new(() => string.Join(Environment.NewLine, config().Keyterms), text => change(c => c.Keyterms = Lines(text)));
-        Note = new(() => config().Copy.Note ?? string.Empty, text => change(c => c.Copy.Note = string.IsNullOrWhiteSpace(text) ? null : text.Trim()));
-        RecordKey = Hotkey(keys => keys.ToggleRecording, (keys, chord) => keys.ToggleRecording = chord);
-        CommandKey = Hotkey(keys => keys.CommandHoldKey, (keys, chord) => keys.CommandHoldKey = chord);
-        CopyKey = Hotkey(keys => keys.Copy, (keys, chord) => keys.Copy = chord);
-        UndoKey = Hotkey(keys => keys.RevertCommand, (keys, chord) => keys.RevertCommand = chord);
+        Keyterms = new(
+            () => string.Join(Environment.NewLine, config().Keyterms),
+            (was, now) => change(c => c.Keyterms = Merge(Lines(was), Lines(now), c.Keyterms)));
+        Note = new(() => config().Copy.Note ?? string.Empty, (_, text) => change(c => c.Copy.Note = string.IsNullOrWhiteSpace(text) ? null : text.Trim()));
+        RecordKey = Hotkey("Record and stop", keys => keys.ToggleRecording, (keys, chord) => keys.ToggleRecording = chord);
+        CommandKey = Hotkey("Hold to tell Claude", keys => keys.CommandHoldKey, (keys, chord) => keys.CommandHoldKey = chord);
+        CopyKey = Hotkey("Copy", keys => keys.Copy, (keys, chord) => keys.Copy = chord);
+        UndoKey = Hotkey("Undo the last edit", keys => keys.RevertCommand, (keys, chord) => keys.RevertCommand = chord);
         texts = [Keyterms, Note, RecordKey, CommandKey, CopyKey, UndoKey];
 
         Keyterms.PropertyChanged += (_, _) => OnPropertyChanged(nameof(KeytermsNotice));
@@ -54,11 +55,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         foreach (var text in texts)
             text.Refresh();
 
-        if (TypedReplacements().SequenceEqual(knownReplacements))
+        if (removedReplacements.Count == 0 && !Replacements.Any(row => row.IsEdited))
             ReadReplacements();
 
+        knownLanguages = [.. config().Stt.Languages ?? []];
         Languages.Clear();
-        foreach (var code in config().Stt.Languages ?? [])
+        foreach (var code in knownLanguages)
             Languages.Add(code);
         OnPropertyChanged(nameof(MoreLanguages));
 
@@ -79,13 +81,21 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         foreach (var text in texts)
             text.Save();
 
-        var typed = TypedReplacements();
-        if (typed.SequenceEqual(knownReplacements))
-            return;
+        SaveReplacements();
+    }
 
-        // First, because saving can come back here as a refresh.
-        knownReplacements = typed;
-        change(c => c.Dictionary = new(typed));
+    /// <summary>
+    /// A list as this window would have it, in a file where another one may have changed it since. What came or
+    /// went over there has come or gone here too.
+    /// </summary>
+    private static List<string> Merge(IReadOnlyList<string> was, IReadOnlyList<string> now, IReadOnlyList<string>? file)
+    {
+        file ??= [];
+        return
+        [
+            .. now.Where(item => file.Contains(item) || !was.Contains(item)),
+            .. file.Where(item => !was.Contains(item) && !now.Contains(item)),
+        ];
     }
 
     // ---------------------------------------------------------------- words
@@ -107,8 +117,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 return $"Left out, because ElevenLabs does not take them: {string.Join(", ", refused.Take(3))}{(refused.Count > 3 ? $" and {refused.Count - 3} more" : string.Empty)}. "
                        + $"A term has at most {KeytermPlanner.MaxWords} words and {limits.MaxTermLength} characters, and none of < > {{ }} [ ] \\";
 
-            return usable.Distinct(StringComparer.OrdinalIgnoreCase).Count() is var count && sent < count
-                ? $"{count} terms. Realtime takes the first {sent} of them, Batch all."
+            var count = usable.Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            var inBatch = KeytermPlanner.Plan(terms, KeytermLimits.Batch).Count;
+            return sent < count
+                ? $"{count} terms. Realtime takes {sent} of them, starting at the top, Batch {(inBatch < count ? inBatch : "all")}."
                 : string.Empty;
         }
     }
@@ -119,44 +131,96 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     /// <summary>With an empty one at the end to write the next into.</summary>
     public ObservableCollection<Replacement> Replacements { get; } = [];
 
-    /// <summary>What the file had when it was last read or written here; anything else in the rows has been typed.</summary>
-    private List<KeyValuePair<string, string>> knownReplacements = [];
-
-    /// <summary>Written into the file with nothing on the right side, which takes the word out of every dictation.</summary>
-    private HashSet<string> leftOut = [];
+    /// <summary>Taken out here and not yet out of the file.</summary>
+    private readonly List<string> removedReplacements = [];
 
     [RelayCommand]
     private void RemoveReplacement(Replacement row)
     {
         Replacements.Remove(row);
+        if (row.HeardBefore is { } gone && Replacements.All(other => other.HeardBefore != gone))
+            removedReplacements.Add(gone);
         KeepAnEmptyRow();
-        Save();
+        SaveReplacements();
     }
 
     private void ReadReplacements()
     {
+        var file = config().Dictionary;
+        // Rebuilt, the rows would lose the focus for nothing.
+        if (Replacements.Count > 0 && Replacements.Where(row => !row.IsEmpty).Select(row => KeyValuePair.Create(row.Heard, row.Meant)).SequenceEqual(file))
+            return;
+
         Replacements.Clear();
-        foreach (var (heard, meant) in config().Dictionary)
+        foreach (var (heard, meant) in file)
             Replacements.Add(new(heard, meant, KeepAnEmptyRow));
         KeepAnEmptyRow();
-        leftOut = [.. config().Dictionary.Where(row => string.IsNullOrWhiteSpace(row.Value)).Select(row => row.Key.Trim())];
-        knownReplacements = TypedReplacements();
     }
 
     private void KeepAnEmptyRow()
     {
         if (Replacements.Count == 0 || !Replacements[^1].IsEmpty)
-            Replacements.Add(new(string.Empty, string.Empty, KeepAnEmptyRow));
+            Replacements.Add(new(null, null, KeepAnEmptyRow));
     }
 
-    /// <summary>A row with nothing on its right side is not finished, unless the file had it like that.</summary>
-    private List<KeyValuePair<string, string>> TypedReplacements() =>
-        Replacements
-            .Select(row => KeyValuePair.Create(row.Heard.Trim(), row.Meant.Trim()))
-            .Where(row => row.Key.Length > 0 && (row.Value.Length > 0 || leftOut.Contains(row.Key)))
-            // Written down twice. The lower one is the later thought.
-            .GroupBy(row => row.Key).Select(same => same.Last())
-            .ToList();
+    /// <summary>
+    /// Only the rows that were touched, each as its own change: the file may have more by now, and a value like a
+    /// line break, which somebody wrote by hand, is not to be tidied up on the way.
+    /// </summary>
+    private void SaveReplacements()
+    {
+        List<(string? Was, KeyValuePair<string, string>? Now)> edits = [.. removedReplacements.Select(gone => ((string?)gone, (KeyValuePair<string, string>?)null))];
+        removedReplacements.Clear();
+
+        foreach (var row in Replacements.Where(row => row.IsEdited).ToList())
+        {
+            if (row.IsEmpty)
+            {
+                edits.Add((row.HeardBefore, null));
+                row.Accept(null, null);
+                continue;
+            }
+
+            // Half of one is not finished: with nothing on the right it would take the word out of every dictation.
+            var heard = row.Heard.Trim();
+            var meant = row.Meant == row.MeantBefore ? row.Meant : row.Meant.Trim();
+            if (heard.Length == 0 || (meant.Length == 0 && row.Meant != row.MeantBefore))
+                continue;
+
+            edits.Add((row.HeardBefore, KeyValuePair.Create(heard, meant)));
+            row.Accept(heard, meant);
+        }
+
+        // Accepted first, because saving can come back here as a refresh.
+        if (edits.Count > 0)
+            change(c => c.Dictionary = With(c.Dictionary, edits));
+    }
+
+    private static Dictionary<string, string> With(Dictionary<string, string> file, List<(string? Was, KeyValuePair<string, string>? Now)> edits)
+    {
+        var rows = file.ToList();
+        foreach (var (was, now) in edits)
+        {
+            var place = was is null ? -1 : rows.FindIndex(row => row.Key == was);
+            if (now is not { } written)
+            {
+                if (place >= 0)
+                    rows.RemoveAt(place);
+                continue;
+            }
+
+            if (place >= 0)
+                rows[place] = written;
+            else
+                rows.Add(written);
+
+            // Written down twice. The one from just now is the later thought.
+            var kept = place >= 0 ? place : rows.Count - 1;
+            rows = [.. rows.Where((row, i) => i == kept || !row.Key.Equals(written.Key, StringComparison.OrdinalIgnoreCase))];
+        }
+
+        return new(rows);
+    }
 
     // ---------------------------------------------------------------- dictation
 
@@ -165,38 +229,32 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<string> MoreLanguages => Converters.LanguageCodes.Where(code => !Languages.Contains(code)).ToList();
 
-    /// <summary>The box that adds one. A choice is a click in there, and it is empty again afterwards.</summary>
-    [ObservableProperty]
-    private string? addedLanguage;
+    /// <summary>As the file had them when this window last read or wrote them.</summary>
+    private List<string> knownLanguages = [];
 
-    partial void OnAddedLanguageChanged(string? value)
+    [RelayCommand]
+    private void AddLanguage(string code)
     {
-        if (value is null)
+        if (Languages.Contains(code))
             return;
 
-        Languages.Add(value);
+        Languages.Add(code);
         SaveLanguages();
-
-        // Not from inside the box's own change.
-        Dispatcher.UIThread.Post(() =>
-        {
-            AddedLanguage = null;
-            OnPropertyChanged(nameof(MoreLanguages));
-        });
     }
 
     [RelayCommand]
     private void RemoveLanguage(string code)
     {
         Languages.Remove(code);
-        OnPropertyChanged(nameof(MoreLanguages));
         SaveLanguages();
     }
 
     private void SaveLanguages()
     {
-        var codes = Languages.ToList();
-        change(c => c.Stt.Languages = codes);
+        OnPropertyChanged(nameof(MoreLanguages));
+        var (was, now) = (knownLanguages, Languages.ToList());
+        knownLanguages = now;
+        change(c => c.Stt.Languages = Merge(was, now, c.Stt.Languages));
     }
 
     [ObservableProperty]
@@ -223,13 +281,28 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public TextSetting CopyKey { get; }
     public TextSetting UndoKey { get; }
 
-    private TextSetting Hotkey(Func<HotkeyConfig, string> read, Action<HotkeyConfig, string> write) => new(
-        () => read(config().Hotkeys),
-        text => change(c => write(c.Hotkeys, HotkeyDefinition.Parse(text).Text)),
-        text => !HotkeyDefinition.TryParse(text, out var chord) ? "Write it like Ctrl+Alt+Space."
-            // It would be gone from every other program.
-            : (chord.Modifiers & ~HotkeyModifiers.Shift) == 0 ? "It needs Ctrl, Alt or Win in it."
-            : null);
+    private readonly List<(string Action, TextSetting Key)> keys = [];
+
+    /// <summary>Why the last ones typed are not in the file. The window shows them before it goes.</summary>
+    public bool HasKeyProblem => keys.Any(entry => entry.Key.HasProblem);
+
+    private TextSetting Hotkey(string action, Func<HotkeyConfig, string> read, Action<HotkeyConfig, string> write)
+    {
+        TextSetting setting = null!;
+        setting = new(
+            () => read(config().Hotkeys),
+            (_, text) => change(c => write(c.Hotkeys, HotkeyDefinition.Parse(text).Text)),
+            text => !HotkeyDefinition.TryParse(text, out var chord) ? "Write it like Ctrl+Alt+Space."
+                // It would be gone from every other program.
+                : (chord.Modifiers & ~HotkeyModifiers.Shift) == 0 ? "It needs Ctrl, Alt or Win in it."
+                : keys.FirstOrDefault(other => other.Key != setting && IsSame(other.Key.Text, chord)) is { Action: { } taken } ? $"\u201C{taken}\u201D has it already."
+                : null);
+        keys.Add((action, setting));
+        return setting;
+
+        static bool IsSame(string text, HotkeyDefinition chord) =>
+            HotkeyDefinition.TryParse(text, out var other) && (other.Modifiers, other.VirtualKey) == (chord.Modifiers, chord.VirtualKey);
+    }
 
     // ---------------------------------------------------------------- Claude
 
@@ -267,7 +340,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 }
 
 /// <summary>One text out of the settings: what the file says, and what is being typed over it.</summary>
-public sealed partial class TextSetting(Func<string> read, Action<string> write, Func<string, string?>? problemOf = null) : ObservableObject
+public sealed partial class TextSetting(Func<string> read, Action<string, string> write, Func<string, string?>? problemOf = null) : ObservableObject
 {
     private string known = string.Empty;
 
@@ -299,19 +372,34 @@ public sealed partial class TextSetting(Func<string> read, Action<string> write,
             return;
 
         // First, because saving can come back here as a refresh.
+        var was = known;
         known = Text;
-        write(Text);
+        write(was, Text);
     }
 }
 
-/// <summary>What speech-to-text writes, and what is meant by it.</summary>
-public sealed partial class Replacement(string heard, string meant, Action changed) : ObservableObject
+/// <summary>What speech-to-text writes, and what is meant by it. Null for a row that is not in the file yet.</summary>
+public sealed partial class Replacement(string? heardBefore, string? meantBefore, Action changed) : ObservableObject
 {
     [ObservableProperty]
-    private string heard = heard;
+    [NotifyPropertyChangedFor(nameof(IsEmpty))]
+    private string heard = heardBefore ?? string.Empty;
 
     [ObservableProperty]
-    private string meant = meant;
+    [NotifyPropertyChangedFor(nameof(IsEmpty))]
+    private string meant = meantBefore ?? string.Empty;
+
+    public string? HeardBefore { get; private set; } = heardBefore;
+    public string? MeantBefore { get; private set; } = meantBefore;
+
+    public bool IsEdited => Heard != (HeardBefore ?? string.Empty) || Meant != (MeantBefore ?? string.Empty);
+
+    /// <summary>It is in the file like this now.</summary>
+    internal void Accept(string? heardNow, string? meantNow)
+    {
+        (HeardBefore, MeantBefore) = (heardNow, meantNow);
+        (Heard, Meant) = (heardNow ?? string.Empty, meantNow ?? string.Empty);
+    }
 
     public bool IsEmpty => Heard.Length == 0 && Meant.Length == 0;
 

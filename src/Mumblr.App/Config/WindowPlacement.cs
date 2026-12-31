@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
@@ -42,8 +43,9 @@ internal sealed record WindowPlacement(
         place?.ApplyTo(window, sizeOnly: !isTheOnlyOne);
         window.Shape.Full = place;
         window.Shape.Zen = place?.Zen;
+        window.Shape.OtherRows = OtherRows;
 
-        window.Closing += (_, _) => window.Shape.Now?.Save(file);
+        window.Closing += (_, _) => window.Shape.Now?.WithTheirRow(Load(file), window.Shape.HasBeenZen).Save(file);
 
         // The second row would stand exactly on the first.
         return place is { InZen: true } && isTheOnlyOne;
@@ -96,6 +98,10 @@ internal sealed record WindowPlacement(
         return screens.Any(screen => screen.Intersect(titleBar) is { Width: >= Handle, Height: > 0 });
     }
 
+    /// <summary>A window that was never a row has nothing to say about where the row belongs; another one may have.</summary>
+    internal WindowPlacement WithTheirRow(WindowPlacement? file, bool hasBeenZen) =>
+        hasBeenZen || file?.Zen is null ? this : this with { Zen = file.Zen };
+
     internal static WindowPlacement? Load(string file)
     {
         try
@@ -122,6 +128,40 @@ internal sealed record WindowPlacement(
             // The window opens somewhere else next time. Not worth a word on the way out.
         }
     }
+
+    /// <summary>What the other windows of mumblr look like from outside: a row is as high as nothing else it has.</summary>
+    private static List<PixelRect> OtherRows()
+    {
+        var rows = new List<PixelRect>();
+        if (!OperatingSystem.IsWindows())
+            return rows;
+
+        using var self = Process.GetCurrentProcess();
+        foreach (var process in Process.GetProcessesByName(self.ProcessName))
+        {
+            using (process)
+            {
+                if (process.Id != self.Id && process.MainWindowHandle is var window && window != IntPtr.Zero
+                    && GetWindowRect(window, out var rect) && rect.Bottom - rect.Top <= WindowShape.ZenSize.Height * HighestScaling)
+                    rows.Add(new(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top));
+            }
+        }
+
+        return rows;
+    }
+
+    /// <summary>The whole window is 420 high at least, whatever the scaling.</summary>
+    private const int HighestScaling = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr window, out Rect rect);
 
     private static bool OthersAreRunning()
     {

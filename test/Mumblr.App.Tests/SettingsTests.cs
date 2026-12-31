@@ -93,7 +93,7 @@ public sealed class SettingsTests : IDisposable
         settings.KeytermsNotice.ShouldStartWith("Left out, because ElevenLabs does not take them: a<b, eins zwei drei vier fünf sechs.");
 
         settings.Keyterms.Text = string.Join('\n', Enumerable.Range(1, 130).Select(i => $"T{i}"));
-        settings.KeytermsNotice.ShouldBe("130 terms. Realtime takes the first 100 of them, Batch all.");
+        settings.KeytermsNotice.ShouldBe("130 terms. Realtime takes 100 of them, starting at the top, Batch all.");
     }
 
     [AvaloniaFact]
@@ -127,6 +127,55 @@ public sealed class SettingsTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void A_replacement_written_by_hand_is_left_as_it_is()
+    {
+        AnotherWindowWrites(c => c.Dictionary = new() { ["neue zeile"] = "\n", ["punkt"] = "- ", ["mambler"] = "mumbler" });
+        viewModel.OnConfigFileChanged();
+        var settings = viewModel.OpenSettings();
+
+        settings.Replacements[2].Meant = "mumblr ";
+        settings.Replacements[1].Heard = "strich";
+        settings.Save();
+
+        File.Dictionary.ShouldBe(new Dictionary<string, string> { ["neue zeile"] = "\n", ["strich"] = "- ", ["mambler"] = "mumblr" });
+    }
+
+    [AvaloniaFact]
+    public void The_same_word_twice_is_the_later_one()
+    {
+        var settings = viewModel.OpenSettings();
+
+        settings.Replacements[^1].Heard = "Cloud Code";
+        settings.Replacements[^2].Meant = "Claude";
+        settings.Save();
+
+        File.Dictionary.ShouldBe(new Dictionary<string, string> { ["\u00E4hm"] = "", ["Cloud Code"] = "Claude" });
+    }
+
+    [AvaloniaFact]
+    public void A_row_that_was_emptied_is_gone()
+    {
+        var settings = viewModel.OpenSettings();
+
+        settings.Replacements[0].Heard = settings.Replacements[0].Meant = "";
+        settings.Save();
+
+        File.Dictionary.Keys.ShouldBe(["\u00E4hm"]);
+    }
+
+    [AvaloniaFact]
+    public void A_new_row_can_be_removed_as_soon_as_there_is_something_in_it()
+    {
+        var row = viewModel.OpenSettings().Replacements[^1];
+        var told = new List<string?>();
+        row.PropertyChanged += (_, e) => told.Add(e.PropertyName);
+
+        row.Heard = "x";
+
+        told.ShouldContain(nameof(Replacement.IsEmpty));
+    }
+
+    [AvaloniaFact]
     public void A_replacement_can_be_removed()
     {
         var settings = viewModel.OpenSettings();
@@ -139,7 +188,7 @@ public sealed class SettingsTests : IDisposable
     // ---------------------------------------------------------------- the rest
 
     [AvaloniaFact]
-    public async Task A_tick_and_a_choice_are_saved_at_once()
+    public void A_tick_and_a_choice_are_saved_at_once()
     {
         var settings = viewModel.OpenSettings();
 
@@ -148,9 +197,7 @@ public sealed class SettingsTests : IDisposable
         settings.Model = "sonnet";
         settings.Effort = "low";
         settings.Languages.ShouldBe(["de", "en"]);
-        settings.AddedLanguage = "fr";
-        await SettleAsync();
-        settings.AddedLanguage.ShouldBeNull();
+        settings.AddLanguageCommand.Execute("fr");
         settings.MoreLanguages.ShouldNotContain("fr");
         settings.RemoveLanguageCommand.Execute("en");
 
@@ -227,6 +274,42 @@ public sealed class SettingsTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void Two_actions_cannot_have_the_same_key_but_can_trade()
+    {
+        var settings = viewModel.OpenSettings();
+        var (record, copy) = (settings.RecordKey.Text, settings.CopyKey.Text);
+
+        settings.RecordKey.Text = "Alt+Ctrl+c";
+        settings.Save();
+        settings.RecordKey.Problem.ShouldBe("\u201CCopy\u201D has it already.");
+        File.Hotkeys.ToggleRecording.ShouldBe(record);
+
+        settings.CopyKey.Text = record;
+        settings.Save();
+        settings.RecordKey.HasProblem.ShouldBeFalse();
+        File.Hotkeys.ToggleRecording.ShouldBe(copy);
+        File.Hotkeys.Copy.ShouldBe(record);
+    }
+
+    [AvaloniaFact]
+    public async Task A_complaint_about_a_key_ends_with_the_key()
+    {
+        var settings = viewModel.OpenSettings();
+        hotkeys.StartRefusal = "Ctrl+Shift+F9 is already taken by another application (Record).";
+        settings.RecordKey.Text = "Ctrl+Shift+F9";
+        settings.Save();
+        await SettleAsync();
+        viewModel.IsWarning.ShouldBeTrue();
+
+        hotkeys.StartRefusal = null;
+        settings.RecordKey.Text = "Ctrl+Shift+F8";
+        settings.Save();
+        await SettleAsync();
+
+        viewModel.IsWarning.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
     public void A_new_key_works_at_once()
     {
         var settings = viewModel.OpenSettings();
@@ -288,8 +371,55 @@ public sealed class SettingsTests : IDisposable
         settings.PressesEnter.ShouldBeTrue();
 
         settings.Save();
-        File.Keyterms.ShouldBe(["gerade getippt"]);
+        File.Keyterms.ShouldBe(["gerade getippt", "von drüben"]);
         File.Dictionary.ShouldBe(new Dictionary<string, string> { ["drüben"] = "dort" });
+    }
+
+    [AvaloniaFact]
+    public async Task What_two_windows_add_and_remove_is_all_in_the_file()
+    {
+        // This one is recording, so it has not read what the other one did.
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        var settings = viewModel.OpenSettings();
+        AnotherWindowWrites(c =>
+        {
+            c.Keyterms = ["herdr", "drüben"];
+            c.Dictionary["drüben"] = "dort";
+            c.Dictionary.Remove("\u00E4hm");
+            c.Stt.Languages = ["de", "en", "it"];
+        });
+        viewModel.OnConfigFileChanged();
+
+        settings.Keyterms.Text += "\nhier";
+        settings.Replacements[^1].Heard = "hier";
+        settings.Replacements[^2].Meant = "da";
+        settings.AddLanguageCommand.Execute("fr");
+        settings.RemoveLanguageCommand.Execute("en");
+        settings.Save();
+
+        File.Keyterms.ShouldBe(["herdr", "hier", "drüben"]);
+        File.Dictionary.ShouldBe(new Dictionary<string, string> { ["cloud code"] = "Claude Code", ["drüben"] = "dort", ["hier"] = "da" });
+        File.Stt.Languages.ShouldBe(["de", "fr", "it"]);
+
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        await SettleAsync();
+        settings.Languages.ShouldBe(["de", "fr", "it"]);
+        settings.Replacements.Select(row => row.Heard).ShouldBe(["cloud code", "drüben", "hier", ""]);
+    }
+
+    [AvaloniaFact]
+    public void Half_a_replacement_survives_a_change_from_another_window()
+    {
+        var settings = viewModel.OpenSettings();
+        settings.Replacements[^1].Heard = "mambler";
+
+        AnotherWindowWrites(c => c.Dictionary["drüben"] = "dort");
+        viewModel.OnConfigFileChanged();
+
+        settings.Replacements[^2].Heard.ShouldBe("mambler");
+        settings.Replacements[^2].Meant = "mumblr";
+        settings.Save();
+        File.Dictionary.Keys.ShouldBe(["cloud code", "\u00E4hm", "drüben", "mambler"]);
     }
 
     [AvaloniaFact]
@@ -338,6 +468,74 @@ public sealed class SettingsTests : IDisposable
         settingsWindow.IsVisible.ShouldBeFalse();
         File.Keyterms.ShouldBe(["Neues Wort"]);
         window.ShowSettings().ShouldNotBeSameAs(settingsWindow);
+    }
+
+    [AvaloniaFact]
+    public void It_does_not_close_over_a_key_that_was_not_saved()
+    {
+        var settingsWindow = window.ShowSettings()!;
+        var settings = (SettingsViewModel)settingsWindow.DataContext!;
+        settings.UndoKey.Text = "Strg+Alt+R";
+
+        settingsWindow.Close();
+        settingsWindow.IsVisible.ShouldBeTrue();
+        settings.UndoKey.HasProblem.ShouldBeTrue();
+        ((TabItem)settingsWindow.FindControl<TabControl>("Tabs")!.SelectedItem!).Header.ShouldBe("Hotkeys");
+
+        settingsWindow.Close();
+        settingsWindow.IsVisible.ShouldBeFalse("it has been seen");
+    }
+
+    [AvaloniaFact]
+    public void Once_closed_it_no_longer_listens()
+    {
+        var settingsWindow = window.ShowSettings()!;
+        var settings = (SettingsViewModel)settingsWindow.DataContext!;
+        settingsWindow.Close();
+
+        AnotherWindowWrites(c => c.Zen.PressEnter = true);
+        viewModel.OnConfigFileChanged();
+
+        settings.PressesEnter.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task Only_a_choice_from_the_open_list_adds_a_language()
+    {
+        var settingsWindow = window.ShowSettings()!;
+        settingsWindow.FindControl<TabControl>("Tabs")!.SelectedIndex = 1;
+        await SettleAsync();
+        var box = settingsWindow.FindControl<ComboBox>("AddLanguage")!;
+        var middle = box.TranslatePoint(new Point(20, box.Bounds.Height / 2), settingsWindow)!.Value;
+        box.Focus();
+
+        settingsWindow.KeyTextInput("p");
+        settingsWindow.MouseWheel(middle, new Vector(0, -1));
+        await SettleAsync();
+        File.Stt.Languages.ShouldBe(["de", "en"]);
+
+        void Press(PhysicalKey key)
+        {
+            settingsWindow.KeyPressQwerty(key, RawInputModifiers.None);
+            settingsWindow.KeyReleaseQwerty(key, RawInputModifiers.None);
+        }
+
+        Press(PhysicalKey.ArrowDown);
+        await SettleAsync();
+        box.IsDropDownOpen.ShouldBeTrue();
+        Press(PhysicalKey.Escape);
+        await SettleAsync();
+        settingsWindow.IsVisible.ShouldBeTrue("Escape was for the list");
+        File.Stt.Languages.ShouldBe(["de", "en"]);
+
+        Press(PhysicalKey.ArrowDown);
+        await SettleAsync();
+        Press(PhysicalKey.ArrowDown);
+        Press(PhysicalKey.ArrowDown);
+        Press(PhysicalKey.Enter);
+        await SettleAsync();
+        File.Stt.Languages.Count.ShouldBe(3);
+        box.SelectedItem.ShouldBeNull();
     }
 
     [AvaloniaFact]

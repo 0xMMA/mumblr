@@ -241,7 +241,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // while off belongs to nothing, and letting it through would cut a mouse hold short.
         this.hotkeys.CommandKeyDown += () => Dispatcher.UIThread.Post(() => { if (HotkeysEnabled) _ = BeginCommandAsync(); });
         this.hotkeys.CommandKeyUp += () => Dispatcher.UIThread.Post(() => { if (HotkeysEnabled) _ = EndCommandAsync(); });
-        this.hotkeys.RegistrationFailed += message => Dispatcher.UIThread.Post(() => Warn(message));
+        this.hotkeys.RegistrationFailed += message => Dispatcher.UIThread.Post(() => Warn(hotkeyWarning = message));
 
         machine.StateChanged += (_, _) => Dispatcher.UIThread.Post(RefreshState);
     }
@@ -328,7 +328,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// stands, and that it was the last shape, is remembered with the window and not in the settings.
     /// </summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsInFront), nameof(PressesEnter), nameof(HerdrButtonTooltip))]
+    [NotifyPropertyChangedFor(nameof(IsInFront), nameof(PressesEnter), nameof(HerdrButtonTooltip), nameof(RecordButtonTooltip))]
     private bool isZen;
 
     /// <summary>herdr is on this computer. Without it the window says nothing about it.</summary>
@@ -638,7 +638,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public string RecordButtonTooltip => IsRecording
         ? "Stop the recording. The text stays in the buffer and in the file - copy it when you are done."
               + Chord(config.Hotkeys.ToggleRecording)
-        : "Start dictating. Text is appended where the caret is now, and the editor locks until you stop."
+        : (IsZen ? "Start dictating." : "Start dictating. Text is appended where the caret is now, and the editor locks until you stop.")
               + Chord(config.Hotkeys.ToggleRecording);
 
     public string CommandButtonTooltip =>
@@ -693,8 +693,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         (IsRecording ? "Stop, and copy the whole text" : "Copy the whole text")
         + (CopiesNote ? ", with the dictation note in front" : string.Empty) + ". The page is empty again afterwards.";
 
-    /// <summary>The picker is not in there, so this is where to see which microphone it is.</summary>
-    public string ZenGripTooltip => $"Drag to move\n{SelectedDevice?.Name ?? "No microphone picked"}";
+    /// <summary>The title and the picker are not in there, so this is where to see which window and which microphone it is.</summary>
+    public string ZenGripTooltip => $"{Folder}\n{SelectedDevice?.Name ?? "No microphone picked"}\nDrag to move";
 
     public bool IsInFront => IsPinned || IsZen;
 
@@ -834,7 +834,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private bool ApplyPendingConfigReload()
     {
-        if (!configReloadPending || IsBusy)
+        // Posted by the last setting somebody changed, it may arrive when the window has gone.
+        if (!configReloadPending || IsBusy || isClosing)
             return false;
 
         if (LoadConfigFromDisk())
@@ -2120,7 +2121,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         if (!standing.TryPop(out var entry))
         {
-            Inform("Nothing to undo.");
+            Inform("Nothing to undo.", isAMiss: true);
             return;
         }
 
@@ -2169,7 +2170,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsHistoryOpen = false;
         RefreshUndo();
         OnPropertyChanged(nameof(CanRestoreRaw));
-        if (!IsWarning)
+        if (IsWarning)
+            return;
+
+        // By the hotkey, with no page to see it on.
+        if (IsZen)
+            Inform($"Undone: {entry.CommandText}. {GoesAlong}", isAMiss: true);
+        else
             Inform($"Undone: {entry.CommandText}{(note.Length > 0 ? "." : string.Empty)}{note}");
     }
 
@@ -2201,8 +2208,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
 
             // Something is missing, which is being said. What there is stays, for a second press.
-            if (isClosing || recordingFailure is not null || machine.State != SessionState.Idle)
+            if (isClosing || recordingFailure is not null)
                 return;
+
+            if (machine.State != SessionState.Idle || IsCommandActive)
+            {
+                WarnAboutCommand("Not copied, because an edit started first. Press Copy again when it is done.");
+                return;
+            }
         }
 
         var copied = editor.Text;
@@ -2226,7 +2239,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // Nothing but the note on the clipboard would replace whatever was on it with noise.
         if (string.IsNullOrWhiteSpace(editor.Text))
         {
-            Inform("Nothing to copy yet.", isAMiss: true);
+            if (!IsWarning)
+                Inform("Nothing to copy yet.", isAMiss: true);
             return false;
         }
 
@@ -2398,10 +2412,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         RefreshZenNotice();
 
+        // Only the page shows it, and what is sent from here on is all of it.
+        if (value && CharacterCount > 0 && !IsRecording && !IsWarning)
+            Inform($"There is text on the page. {GoesAlong}", isAMiss: true);
+
         // What was cleared in there can be undone out here, and the time for it begins when it can be seen.
         if (!value)
             ExpireEditCard();
     }
+
+    private const string GoesAlong = "It goes along with what you say next.";
 
     /// <summary>The cross on the card beside the row.</summary>
     [RelayCommand]
@@ -2906,6 +2926,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(HotkeySwitchTooltip));
 
+        // It was about the keys from before. If they still do not work it comes again.
+        if (IsWarning && StatusMessage == hotkeyWarning)
+            IsWarning = false;
+        hotkeyWarning = null;
+
         if (!config.Hotkeys.Enabled)
         {
             hotkeysActive = false;
@@ -2921,6 +2946,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RefreshButtonTooltips();
     }
 
+    /// <summary>What the last registration complained about.</summary>
+    private string? hotkeyWarning;
+
     private void OnHotkey(HotkeyAction action) => Dispatcher.UIThread.Post(() =>
     {
         // The service is stopped while the switch is off; this guard is for a chord that
@@ -2934,7 +2962,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 _ = ToggleRecordingAsync();
                 break;
             case HotkeyAction.Copy:
-                _ = CopyAsync();
+                // As the button does it there: nobody would see that the page still has it.
+                _ = IsZen ? CopyAwayAsync() : CopyAsync();
                 break;
             case HotkeyAction.RevertCommand:
                 RevertLastCommand();
