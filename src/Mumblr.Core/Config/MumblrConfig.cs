@@ -46,6 +46,7 @@ public sealed class MumblrConfig
         "Avalonia",
         "Velopack",
         "herdr",
+        "mumblr",
     };
 
     /// <summary>Deterministic client-side replacements applied to committed transcript text.</summary>

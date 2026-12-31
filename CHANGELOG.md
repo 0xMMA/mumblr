@@ -3,6 +3,14 @@
 What changed for somebody who uses mumblr, newest first. The section of a version is the text of its
 release.
 
+## 0.5.1
+
+- **Replacements know a word with an s and with hyphens.** With `bridog` -> `Bridork`, "Bridogs" becomes
+  "Bridorks", and with `cloud code` -> `Claude Code`, "Cloud-Code-Fenster" becomes "Claude-Code-Fenster". A
+  compound in one word needs an entry of its own.
+- **mumblr is a keyterm on a fresh install,** so that it understands its own name. An existing settings file
+  keeps its own list; add it under **Settings**, **Words** if you say the word.
+
 ## 0.5.0
 
 - **Zen mode.** The button beside the pin makes the window one row: **Record** and **To herdr**, no title bar,
