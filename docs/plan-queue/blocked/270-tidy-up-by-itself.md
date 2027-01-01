@@ -13,7 +13,7 @@ the recordings for so long and no longer.
 - [ ] Settled first: whether audio and text go together or the audio sooner, and whether it
       applies to every folder or only to `mumblr` in the documents.
 - [ ] Off until somebody switches it on, in the settings window.
-- [ ] It uses the rules of `260-tidy-up`: recycle bin, only mumblr's own files, nothing that is open, and never a
+- [ ] It uses the rules of `260-tidy-up` (`StoredDictation`): recycle bin, only mumblr's own files, nothing that is open, and never a
       recording whose text is missing.
 - [ ] It happens at the start, in the folder of that window, and does not hold the start up.
 - [ ] The setting says in its own line what will be gone and when.

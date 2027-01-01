@@ -188,6 +188,45 @@
             </Style>
         </ControlTheme>
 
+        <!-- The same for one out of several. -->
+        <ControlTheme x:Key="Choice" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Margin" Value="-6,0,0,0" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="6,0">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Border Name="Ring" Width="14" Height="14" CornerRadius="7" VerticalAlignment="Center"
+                                    BorderThickness="1.5" BorderBrush="{StaticResource InkFaintBrush}">
+                                <Ellipse Name="Dot" IsVisible="False" Width="6" Height="6" Fill="{StaticResource InkBrush}"
+                                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <ContentPresenter Content="{TemplateBinding Content}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{StaticResource RaisedBrush}" />
+            </Style>
+            <Style Selector="^:checked /template/ Border#Ring">
+                <Setter Property="BorderBrush" Value="{StaticResource InkDimBrush}" />
+            </Style>
+            <Style Selector="^:checked /template/ Ellipse#Dot">
+                <Setter Property="IsVisible" Value="True" />
+            </Style>
+            <Style Selector="^:focus-visible">
+                <Setter Property="BorderBrush" Value="{StaticResource InkDimBrush}" />
+            </Style>
+        </ControlTheme>
+
         <ControlTheme x:Key="Tick" TargetType="CheckBox">
             <Setter Property="Foreground" Value="{StaticResource InkDimBrush}" />
             <Setter Property="Background" Value="Transparent" />
@@ -589,7 +628,7 @@
         <!-- The dots at the end are drawn a little wider than they are measured. -->
         <Setter Property="Padding" Value="0,0,6,0" />
     </Style>
-    <Style Selector="ListBox.recordings TextBlock.quiet.needy">
+    <Style Selector="TextBlock.quiet.needy">
         <Setter Property="Foreground" Value="{StaticResource NoticeBrush}" />
     </Style>
     <Style Selector="ListBox.recordings WrapPanel Button">

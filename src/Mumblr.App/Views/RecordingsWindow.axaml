@@ -14,13 +14,38 @@
 
     <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="band" Padding="12,8">
-            <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Name="Footer" Classes="quiet" VerticalAlignment="Center" Margin="8,0" TextWrapping="Wrap"
-                           Text="{Binding Footer}" />
-                <Button Grid.Column="1" Theme="{StaticResource PlainButton}" Classes="small outlined"
-                        Content="Open folder" Command="{Binding Main.OpenFolderCommand}"
-                        ToolTip.Tip="{Binding Main.TargetDirectory}" />
-            </Grid>
+            <Panel>
+                <Grid ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding !IsTidyingUp}">
+                    <TextBlock Name="Footer" Classes="quiet" VerticalAlignment="Center" Margin="8,0" TextWrapping="Wrap"
+                               Text="{Binding Footer}" />
+                    <Button Name="TidyUp" Grid.Column="1" Theme="{StaticResource PlainButton}" Classes="small outlined" Margin="0,0,6,0"
+                            Content="Tidy up" Command="{Binding OpenTidyUpCommand}"
+                            ToolTip.Tip="Delete old recordings, or all of them. It asks first." />
+                    <Button Grid.Column="2" Theme="{StaticResource PlainButton}" Classes="small outlined"
+                            Content="Open folder" Command="{Binding Main.OpenFolderCommand}"
+                            ToolTip.Tip="{Binding Main.TargetDirectory}" />
+                </Grid>
+
+                <!-- In the place of the footer and not on top of the list: what goes can still be looked at. -->
+                <StackPanel Name="TidyUpChoice" Spacing="6" Margin="8,4" IsVisible="{Binding IsTidyingUp}">
+                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                        <RadioButton Name="OldOnes" Theme="{StaticResource Choice}" GroupName="TidyUp" Content="Older than a week"
+                                     IsChecked="{Binding TakesOld}" />
+                        <TextBlock Grid.Column="1" Classes="quiet" VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding OldAmount}" />
+                        <RadioButton Name="AllOfThem" Grid.Row="1" Theme="{StaticResource Choice}" GroupName="TidyUp" Content="Everything"
+                                     IsChecked="{Binding TakesEverything}" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Classes="quiet" VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding FullAmount}" />
+                    </Grid>
+                    <TextBlock Classes="quiet needy" TextWrapping="Wrap" Text="{Binding MissingWarning}"
+                               IsVisible="{Binding MissingWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <TextBlock Classes="quiet" TextWrapping="Wrap" Text="{Binding WhatGoes}" />
+                    <WrapPanel Margin="0,4,0,0">
+                        <Button Theme="{StaticResource PlainButton}" Classes="small outlined" Margin="0,0,6,0"
+                                Content="Move to the recycle bin" Command="{Binding TidyUpCommand}" />
+                        <Button Theme="{StaticResource PlainButton}" Classes="small" Content="Cancel" Command="{Binding CancelTidyUpCommand}" />
+                    </WrapPanel>
+                </StackPanel>
+            </Panel>
         </Border>
 
         <Panel>
@@ -73,6 +98,11 @@
                                         Command="{Binding $parent[Window].((vm:RecordingsViewModel)DataContext).MarkAsDoneCommand}"
                                         CommandParameter="{Binding}"
                                         ToolTip.Tip="Nothing was said in it, or you do not need the text. You can still transcribe it later." />
+                                <Button Theme="{StaticResource PlainButton}" Classes="small outlined" Content="Delete"
+                                        IsVisible="{Binding CanBeDeleted}"
+                                        Command="{Binding $parent[Window].((vm:RecordingsViewModel)DataContext).DeleteCommand}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip.Tip="Moves its audio and its text to the recycle bin" />
                             </WrapPanel>
                         </StackPanel>
                     </DataTemplate>

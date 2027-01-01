@@ -91,6 +91,8 @@ public sealed partial class RecordingsViewModel : ObservableObject
             try
             {
                 Show(await Task.Run(() => Recording.In(Main.TargetDirectory, Main.DocumentPath)));
+                if (IsTidyingUp)
+                    await LookForStoredAsync();
             }
             catch (Exception ex)
             {
@@ -252,6 +254,7 @@ public sealed partial class RecordingRow(MainViewModel main, Recording recording
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowsActions))]
     [NotifyPropertyChangedFor(nameof(OffersText))]
+    [NotifyPropertyChangedFor(nameof(CanBeDeleted))]
     private bool isSelected;
 
     [ObservableProperty]
@@ -353,4 +356,7 @@ public sealed partial class RecordingRow(MainViewModel main, Recording recording
     public bool HasAudio => Recording.Length > TimeSpan.Zero;
 
     public bool CanBeMarkedAsDone => IsMissing && !IsOurs && !IsWorking;
+
+    /// <summary>Like the text, only in the one somebody has picked: next to Transcribe again it would be one slip away.</summary>
+    public bool CanBeDeleted => IsSelected && !IsOurs && !IsWorking;
 }

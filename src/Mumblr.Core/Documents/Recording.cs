@@ -115,7 +115,7 @@ public sealed partial record Recording
             HasText = hasText,
             Beginning = hasText ? BeginningOf(files.RawPath) : string.Empty,
             Missing = missing,
-            State = markdownPath != ours && (DictationClaim.IsTaken(markdownPath) || IsBeingWritten(files.WavPath)) ? RecordingState.InUse
+            State = markdownPath != ours && IsOpenSomewhere(markdownPath) ? RecordingState.InUse
                 : missing.Count == 0 ? RecordingState.Complete
                 : note is { Done: true } ? RecordingState.Done
                 : note is { NoWords: true, Missing.Count: 0 } ? RecordingState.NoWords
@@ -123,6 +123,9 @@ public sealed partial record Recording
                 : RecordingState.MissingInPart,
         };
     }
+
+    internal static bool IsOpenSomewhere(string markdownPath) =>
+        DictationClaim.IsTaken(markdownPath) || IsBeingWritten(Path.ChangeExtension(markdownPath, ".wav"));
 
     /// <summary>
     /// By a window that does not know about claims, or one on another computer. Windows says so; elsewhere a file can

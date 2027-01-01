@@ -204,6 +204,11 @@ lines verbatim.
   have been silent, so the start does not mention it. `lost` and `onThePageOnly` are the truth as long as the window is
   open, and `NoteWhatIsMissing` writes them down after every change. A new way for text to go missing has to get into one
   of them. A stretch is crossed out after its text is on the disk, never before.
+- **Windows deletes for good what the recycle bin does not take,** and asks nobody when it is told not to ask. `RecycleBin`
+  goes through `IFileOperation`, which says for every file beforehand where it is going, and stops it. `SHFileOperation`
+  and what .NET has on top of it do not. Only the CI on Windows runs the real one (`RecycleBinTests`).
+- **What belongs to a dictation goes together or not at all** (`StoredDictation.PutAway`). Without its `.raw.md` a `.wav` is
+  a recording whose text is missing, and is offered for transcribing again.
 - **A dictation that is open is held by a named mutex** (`DictationClaim`), not by a file: that would outlive a crash.
   Another computer on the same share does not see it.
 - **The window holds its `.wav` open from the first take on.** Letting go of it between two takes looks like the fix for

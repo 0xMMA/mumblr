@@ -852,13 +852,13 @@ public sealed class RecordingsTests : IDisposable
 
         item.Focus();
         var reached = new List<object?>();
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < 5; i++)
         {
             listWindow.KeyPressQwerty(PhysicalKey.Tab, RawInputModifiers.None);
             reached.Add((listWindow.FocusManager!.GetFocusedElement() as Button)?.Content);
         }
 
-        reached.ShouldBe(["Transcribe again", "Play", "Mark as done", "Open folder"]);
+        reached.ShouldBe(["Transcribe again", "Play", "Mark as done", "Tidy up", "Open folder"]);
     }
 
     [AvaloniaFact]
@@ -957,14 +957,209 @@ public sealed class RecordingsTests : IDisposable
         listWindow.UpdateLayout();
         List<Button> Buttons() => [.. listWindow.GetVisualDescendants().OfType<ListBoxItem>().Single().GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible)];
         var buttons = Buttons();
-        buttons.Select(b => b.Content).ShouldBe(["Transcribe again", "Play", "Copy", "Put on the page", "Mark as done"]);
-        foreach (var control in buttons.Concat<Control>(listWindow.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible)))
+        buttons.Select(b => b.Content).ShouldBe(["Transcribe again", "Play", "Copy", "Put on the page", "Mark as done", "Delete"]);
+        NothingSticksOut(listWindow);
+    }
+
+    private static void NothingSticksOut(Window of)
+    {
+        foreach (var control in of.GetVisualDescendants().OfType<Control>().Where(c => c is TextBlock or Button or RadioButton && c.IsEffectivelyVisible))
         {
-            var place = new Rect(control.Bounds.Size).TransformToAABB(control.TransformToVisual(listWindow)!.Value);
+            var place = new Rect(control.Bounds.Size).TransformToAABB(control.TransformToVisual(of)!.Value);
             place.Left.ShouldBeGreaterThanOrEqualTo(0);
-            place.Right.ShouldBeLessThanOrEqualTo(listWindow.Bounds.Width, control.ToString());
+            place.Right.ShouldBeLessThanOrEqualTo(of.Bounds.Width, control.ToString());
+            place.Bottom.ShouldBeLessThanOrEqualTo(of.Bounds.Height, control.ToString());
         }
     }
+
+    // ---------------------------------------------------------------- tidying up
+
+    private readonly List<string> recycled = [];
+
+    private async Task<RecordingsViewModel> TidyListAsync()
+    {
+        await OpenAsync();
+        var list = await ListAsync();
+        list.Recycle = paths =>
+        {
+            foreach (var path in paths)
+            {
+                recycled.Add(Path.GetFileName(path));
+                File.SetAttributes(path, FileAttributes.Normal);
+                File.Delete(path);
+            }
+        };
+        return list;
+    }
+
+    /// <summary>As if nobody had touched it since.</summary>
+    private string Age(string markdown, int days)
+    {
+        foreach (var file in Directory.GetFiles(workspace, Path.GetFileNameWithoutExtension(markdown) + ".*"))
+        {
+            var attributes = File.GetAttributes(file);
+            File.SetAttributes(file, FileAttributes.Normal);
+            File.SetLastWriteTime(file, DateTime.Now.AddDays(-days));
+            File.SetAttributes(file, attributes);
+        }
+
+        return markdown;
+    }
+
+    [AvaloniaFact]
+    public async Task One_is_deleted_with_all_that_belongs_to_it()
+    {
+        Record("20261230-100000", "Bleibt.");
+        Record("20261231-100000", "Geht.");
+        var list = await TidyListAsync();
+        var row = list.Rows[0];
+        row.CanBeDeleted.ShouldBeFalse("one slip away from Play");
+        list.Selected = row;
+        row.CanBeDeleted.ShouldBeTrue();
+
+        await list.DeleteCommand.ExecuteAsync(row);
+
+        recycled.ShouldBe(["dictated-20261231-100000.wav", "dictated-20261231-100000.raw.md"]);
+        list.Rows.ShouldHaveSingleItem().Beginning.ShouldBe("Bleibt.");
+        list.Footer.ShouldBe("1 recording moved to the recycle bin.");
+        list.Selected.ShouldBeNull("a second click would take the next one");
+    }
+
+    [AvaloniaFact]
+    public async Task Ours_cannot_be_deleted()
+    {
+        var list = await TidyListAsync();
+        await PressRecordAsync();
+        Say(1);
+        await PressRecordAsync();
+        await list.RefreshAsync();
+        var row = list.Selected = list.Rows.ShouldHaveSingleItem();
+        row.IsOurs.ShouldBeTrue();
+        row.CanBeDeleted.ShouldBeFalse();
+
+        await list.DeleteCommand.ExecuteAsync(row);
+        await list.OpenTidyUpCommand.ExecuteAsync(null);
+        list.TakesEverything = true;
+        list.FullAmount.ShouldBe("None");
+        list.TidyUpCommand.CanExecute(null).ShouldBeFalse();
+        recycled.ShouldBeEmpty();
+    }
+
+    [AvaloniaFact]
+    public async Task The_old_ones_go_and_what_has_no_text_yet_stays()
+    {
+        Age(Record("20200101-100000", "Alt."), 8);
+        Age(Record("20200102-100000"), 8);
+        Age(Record("20200103-100000", "Alt, aber vor kurzem noch benutzt."), 6);
+        Record("20261231-100000", "Neu.");
+        var empty = Path.Combine(workspace, "dictated-20200104-100000.md");
+        File.WriteAllText(empty, string.Empty);
+        Age(empty, 8);
+        var list = await TidyListAsync();
+
+        await list.OpenTidyUpCommand.ExecuteAsync(null);
+        list.IsTidyingUp.ShouldBeTrue();
+        list.TakesOld.ShouldBeTrue("the one that takes less");
+        list.OldAmount.ShouldBe("1 recording, 32 KB");
+        list.MissingWarning.ShouldBeEmpty();
+        list.WhatGoes.ShouldBe(
+            "1 recording whose text is missing stays. 1 empty file from windows where nothing was said goes too. "
+            + "Audio and text go to the recycle bin. What is open in a window stays, and so does a page that was only typed.");
+
+        await list.TidyUpCommand.ExecuteAsync(null);
+
+        recycled.ShouldBe(["dictated-20200101-100000.wav", "dictated-20200101-100000.raw.md", "dictated-20200104-100000.md"], ignoreOrder: true);
+        list.IsTidyingUp.ShouldBeFalse();
+        list.Rows.Count.ShouldBe(3);
+        list.Footer.ShouldBe("1 recording moved to the recycle bin.");
+    }
+
+    [AvaloniaFact]
+    public async Task Everything_says_first_that_text_is_missing()
+    {
+        Record("20261230-100000");
+        new RecordingNote { Done = true }.Save(Record("20261230-110000"));
+        Record("20261231-100000", "Neu.");
+        var list = await TidyListAsync();
+        await list.OpenTidyUpCommand.ExecuteAsync(null);
+        list.OldAmount.ShouldBe("None");
+        list.TidyUpCommand.CanExecute(null).ShouldBeFalse();
+
+        list.TakesEverything = true;
+        list.FullAmount.ShouldBe("3 recordings, 96 KB");
+        list.MissingWarning.ShouldBe("Text is missing from one of them. You can still transcribe it.");
+        list.TidyUpCommand.CanExecute(null).ShouldBeTrue();
+
+        // What has come since was not counted, and nobody has said yes to it.
+        Record("20261231-110000", "Gerade erst.");
+        await list.TidyUpCommand.ExecuteAsync(null);
+        list.Rows.ShouldHaveSingleItem().Beginning.ShouldBe("Gerade erst.");
+
+        // And the next time it starts with the old ones again.
+        await list.OpenTidyUpCommand.ExecuteAsync(null);
+        list.TakesOld.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task What_stays_is_said_and_so_is_what_the_recycle_bin_does_not_take()
+    {
+        var played = Record("20261230-100000", "Wird gerade abgespielt.");
+        Record("20261231-100000", "Geht.");
+        var list = await TidyListAsync();
+        await list.OpenTidyUpCommand.ExecuteAsync(null);
+        list.TakesEverything = true;
+        using (new FileStream(Path.ChangeExtension(played, ".wav"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            await list.TidyUpCommand.ExecuteAsync(null);
+        list.Footer.ShouldBe("1 recording moved to the recycle bin. 1 recording stayed: another program has it open.");
+
+        list.Recycle = _ => throw new IOException("The recycle bin does not take it.");
+        await list.DeleteCommand.ExecuteAsync(list.Rows.ShouldHaveSingleItem());
+        list.Footer.ShouldBe("It could not be deleted. The recycle bin does not take it.");
+        list.Rows.ShouldHaveSingleItem();
+    }
+
+    [AvaloniaFact]
+    public async Task Escape_closes_the_choice_first_and_the_keyboard_stays_where_it_was()
+    {
+        for (var i = 0; i < 12; i++)
+            Record($"20261231-1000{i:00}", i % 2 == 0 ? null : "Gesagt.");
+        File.WriteAllText(Path.Combine(workspace, "dictated-20261231-090000.md"), string.Empty);
+        await OpenAsync();
+        var listWindow = window.ShowRecordings()!;
+        (listWindow.Width, listWindow.Height) = (400, 360);
+        var list = (RecordingsViewModel)listWindow.DataContext!;
+        await list.RefreshAsync();
+
+        await list.OpenTidyUpCommand.ExecuteAsync(null);
+        await SettleAsync();
+        var choices = listWindow.GetVisualDescendants().OfType<RadioButton>().ToList();
+        listWindow.FocusManager!.GetFocusedElement().ShouldBeSameAs(choices[0]);
+
+        choices[1].IsChecked = true;
+        await SettleAsync();
+        list.TakesEverything.ShouldBeTrue();
+        choices[0].IsChecked.ShouldBe(false);
+        listWindow.UpdateLayout();
+        NothingSticksOut(listWindow);
+
+        listWindow.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        await SettleAsync();
+        listWindow.IsVisible.ShouldBeTrue();
+        list.IsTidyingUp.ShouldBeFalse();
+        (listWindow.FocusManager!.GetFocusedElement() as Button)?.Content.ShouldBe("Tidy up");
+
+        // Closed with the choice open, the next one starts without it.
+        await list.OpenTidyUpCommand.ExecuteAsync(null);
+        listWindow.Close();
+        list.IsTidyingUp.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(0, "1 KB")]
+    [InlineData(999_999, "999 KB")]
+    [InlineData(19_200_000, "19 MB")]
+    [InlineData(1_240_000_000, "1.2 GB")]
+    public void A_size_is_said_in_few_digits(long bytes, string said) => RecordingsViewModel.Size(bytes).ShouldBe(said);
 
     [Theory]
     [InlineData("2027-01-01T08:00", "Today")]

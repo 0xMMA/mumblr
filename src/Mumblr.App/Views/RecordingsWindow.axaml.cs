@@ -1,7 +1,9 @@
 using System;
+using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
 using Mumblr.App.ViewModels;
 
 namespace Mumblr.App.Views;
@@ -32,6 +34,11 @@ public partial class RecordingsWindow : Window
             return;
 
         viewModel.IsOnShow = isOnShow;
+        viewModel.PropertyChanged -= OnViewModelChanged;
+        if (isOnShow)
+            viewModel.PropertyChanged += OnViewModelChanged;
+        else
+            viewModel.CancelTidyUpCommand.Execute(null);
         if (isOnShow)
             _ = viewModel.RefreshAsync();
     }
@@ -44,6 +51,19 @@ public partial class RecordingsWindow : Window
             return;
 
         e.Handled = true;
-        Close();
+        if (ViewModel is { IsTidyingUp: true } viewModel)
+            viewModel.CancelTidyUpCommand.Execute(null);
+        else
+            Close();
+    }
+
+    /// <summary>The button that had the focus is gone, and whoever came by keyboard would start at the top again.</summary>
+    private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(RecordingsViewModel.IsTidyingUp))
+            return;
+
+        var next = this.FindControl<Control>(ViewModel is { IsTidyingUp: true } ? "OldOnes" : "TidyUp");
+        Dispatcher.UIThread.Post(() => next?.Focus());
     }
 }
