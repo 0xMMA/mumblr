@@ -18,7 +18,8 @@ the list of recordings there should be a way to get rid of one, of everything ol
       second, with its own endings and the note of `250-recordings-window` about what is missing. In a repository the
       folder belongs to somebody else.
 - [ ] Nothing of a window that is still open, this one or another.
-- [ ] The empty `.md` files from before `240-no-empty-files` go along with what they belong to.
+- [ ] The empty `.md` files from before `240-no-empty-files` go along with what they belong to. Most belong to
+      nothing, because nothing was said in their window; those are offered as well.
 
 ## Decisions
 - By hand first. Once it is clear what people delete, `270-tidy-up-by-itself` does it for them.

@@ -1103,7 +1103,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         // The restart ends the process without Shutdown, and the next one begins a file of its own.
-        var discarded = document?.DiscardIfEmpty() == true;
+        var discarded = DiscardEmptyPage();
 
         var problem = "The downloaded update is gone.";
         try
@@ -2712,6 +2712,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             claudeHasFile = false;
     }
 
+    /// <summary>Not when there is text that could not be written: then the empty file is the only trace of it.</summary>
+    private bool DiscardEmptyPage() => editor.Text.Length == 0 && document?.DiscardIfEmpty() == true;
+
     /// <summary>
     /// For everything that goes on without the file: a sync client or a virus scanner holds it for a
     /// moment, and the text is still in the window. The next write catches up.
@@ -3249,7 +3252,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (activeCommand is null)
             Try(PutBackNow);
         Try(Flush);
-        document?.DiscardIfEmpty();
+        DiscardEmptyPage();
         Dispose();
 
         static void Try(Action step)

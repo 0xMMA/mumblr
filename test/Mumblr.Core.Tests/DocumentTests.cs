@@ -136,6 +136,28 @@ public class DictationDocumentTests : IDisposable
     }
 
     [Fact]
+    public void An_empty_file_another_program_only_reads_is_discarded()
+    {
+        var document = DictationDocument.Create(directory);
+
+        using (new FileStream(document.MarkdownPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            document.DiscardIfEmpty().ShouldBeTrue();
+
+        File.Exists(document.MarkdownPath).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Windows_that_start_at_the_same_moment_never_share_a_file()
+    {
+        var now = new DateTimeOffset(2026, 9, 4, 12, 0, 0, TimeSpan.Zero);
+
+        var paths = new System.Collections.Concurrent.ConcurrentBag<string>();
+        Parallel.For(0, 50, _ => paths.Add(DictationDocument.Create(directory, now).MarkdownPath));
+
+        paths.Distinct().Count().ShouldBe(50);
+    }
+
+    [Fact]
     public void An_empty_file_another_program_is_about_to_write_is_kept()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows refuses to open what somebody else is writing.");

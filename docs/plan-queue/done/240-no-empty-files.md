@@ -30,5 +30,8 @@ all, most of the files are empty and look broken. Michael found them on 2027-01-
   before the restart, and written again when the restart does not happen.
 - The name of a dictation was free as soon as its `.md` was gone. In the hour that comes twice in autumn a new window
   would have recorded over the old `.wav`. `Create` looks at all three files now.
-- For 250 and 260: a dictation no longer always has a `.md`. What identifies it is the `.wav` or the `.raw.md`.
+- For 250 and 260: a dictation no longer always has a `.md`. Any of the three files can be the only one: the `.wav`
+  of a take without text, and the `.md` of a page that was only typed or pasted. An empty `.md` with nothing
+  beside it, from a window closed without a word before this, is a case of its own.
+- Text that could not be written keeps its empty file. The page decides first, then the disk.
 - Empty means 0 bytes. A page with nothing but a line break on it keeps its file.

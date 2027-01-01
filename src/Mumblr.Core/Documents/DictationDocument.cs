@@ -57,20 +57,26 @@ public sealed class DictationDocument
         System.IO.Directory.CreateDirectory(full);
 
         var stamp = (now ?? DateTimeOffset.Now).ToString("yyyyMMdd-HHmmss");
-        var markdown = Path.Combine(full, $"dictated-{stamp}.md");
-        var wav = Path.Combine(full, $"dictated-{stamp}.wav");
 
-        // Two instances in the same second, or the hour that comes twice in autumn. The recording counts as
-        // well: a window that closed on an empty page has left nothing else.
-        var document = new DictationDocument(markdown, wav);
-        for (var suffix = 1; File.Exists(document.MarkdownPath) || File.Exists(document.WavPath) || File.Exists(document.RawPath); suffix++)
+        // A name can be taken: two instances in the same second, or the hour that comes twice in autumn. The
+        // recording counts as well, because a window that closed on an empty page has left nothing else.
+        for (var suffix = 0; ; suffix++)
         {
-            var name = Path.Combine(full, $"dictated-{stamp}-{suffix}");
-            document = new DictationDocument($"{name}.md", $"{name}.wav");
-        }
+            var name = Path.Combine(full, suffix == 0 ? $"dictated-{stamp}" : $"dictated-{stamp}-{suffix}");
+            var document = new DictationDocument($"{name}.md", $"{name}.wav");
+            if (File.Exists(document.WavPath) || File.Exists(document.RawPath))
+                continue;
 
-        File.WriteAllText(document.MarkdownPath, string.Empty);
-        return document;
+            try
+            {
+                new FileStream(document.MarkdownPath, FileMode.CreateNew).Dispose();
+                return document;
+            }
+            catch (IOException) when (File.Exists(document.MarkdownPath))
+            {
+                // Somebody else's, perhaps since a moment ago.
+            }
+        }
     }
 
     /// <summary>
@@ -168,14 +174,15 @@ public sealed class DictationDocument
 
     /// <summary>
     /// The window is going, and an empty file says nothing to whoever finds it. True when it is gone. Goes by
-    /// what is on the disk and not by the page, and keeps the file open while it deletes: nobody can put
-    /// something in between the look and the deletion, and a program that has it open for writing keeps it.
+    /// what is on the disk, and keeps the file open while it deletes, so that nobody can begin to write into it
+    /// in between. A program that has it open for writing keeps it; one that only reads, as a sync client does
+    /// after every write, is no reason to.
     /// </summary>
     public bool DiscardIfEmpty()
     {
         try
         {
-            using var file = new FileStream(MarkdownPath, FileMode.Open, FileAccess.Read, FileShare.Delete);
+            using var file = new FileStream(MarkdownPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (file.Length > 0)
                 return false;
 

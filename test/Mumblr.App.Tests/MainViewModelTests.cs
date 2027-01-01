@@ -1911,12 +1911,39 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void Text_that_could_not_be_written_keeps_its_empty_file()
+    {
+        // All that is left to say that there was something.
+        var viewModel = CreateViewModel();
+        editor.Text = "Der Text.";
+        File.SetAttributes(viewModel.DocumentPath, FileAttributes.ReadOnly);
+
+        viewModel.Shutdown();
+
+        File.Exists(viewModel.DocumentPath).ShouldBeTrue();
+        File.SetAttributes(viewModel.DocumentPath, FileAttributes.Normal);
+    }
+
+    [AvaloniaFact]
+    public void Closing_brings_back_a_deleted_file_when_there_is_text_for_it()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Der Text.";
+        File.Delete(viewModel.DocumentPath);
+
+        viewModel.Shutdown();
+
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe("Der Text.");
+    }
+
+    [AvaloniaFact]
     public async Task A_stop_the_closing_window_has_overtaken_does_not_bring_the_empty_file_back()
     {
         var viewModel = CreateViewModel();
         await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
         var closing = new TaskCompletionSource();
         engines.Last!.StopGate = closing;
+        engines.Last!.StopsOffTheUiThread = true;
 
         var stopping = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
         _ = Task.Delay(50, TestContext.Current.CancellationToken).ContinueWith(_ => closing.SetResult(), TaskScheduler.Default);
@@ -3110,6 +3137,7 @@ public sealed class MainViewModelTests : IDisposable
         await PumpAsync();
         var closing = new TaskCompletionSource();
         engines.Last!.StopGate = closing;
+        engines.Last!.StopsOffTheUiThread = true;
 
         var sending = viewModel.SendToHerdrCommand.ExecuteAsync(null);
         // The last words arrive while the closing window waits for them.

@@ -203,10 +203,16 @@ public sealed class FakeSttEngine : ISttEngine
     /// </summary>
     public TaskCompletionSource? StopGate { get; set; }
 
+    /// <summary>
+    /// As the real ones do. For a stop that is under way when the window closes, which blocks the UI thread
+    /// until it is through; everywhere else a test wants to know when it goes on.
+    /// </summary>
+    public bool StopsOffTheUiThread { get; set; }
+
     public async Task StopAsync(CancellationToken cancellationToken = default)
     {
         if (StopGate is not null)
-            await StopGate.Task;
+            await StopGate.Task.ConfigureAwait(!StopsOffTheUiThread);
 
         Stopped = true;
         if (FailureOnStop is not null)
