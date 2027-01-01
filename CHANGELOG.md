@@ -8,7 +8,7 @@ release.
 - **A dictation outlives speech-to-text.** When your ElevenLabs credits run out or the connection breaks, mumblr
   says so at once, in Zen mode too, and that your words are safe: it goes on recording into the audio file.
   Afterwards **Transcribe again** puts the text where it belongs, and can be pressed again if it does not work yet.
-  **Open folder** shows you the file. The offer stands as long as the window is open; the file stays.
+  **Open folder** shows you the file.
 - **The microphone is open as soon as you press Record,** and no longer waits for the connection. What you say in the
   meantime is transcribed once it is there. If ElevenLabs cannot be reached, or does not answer for ten seconds,
   the recording goes on without the text. Until now Record gave up, and whoever was not looking talked to nobody.
@@ -16,6 +16,11 @@ release.
   they ended could not be transcribed.
 - **Open folder** is in the `...` menu, for when you started mumblr from the taskbar and wonder where the files
   went. That is `mumblr` in your documents.
+- **Recordings,** in the `...` menu: everything that was recorded in this folder, with how it begins. What is without
+  its text stands out and can be transcribed from there, also when its window has long been closed and your credits are
+  only back next month. mumblr tells you at the start when something is missing. Any recording can be played, copied or
+  put on the page from there.
+- A window that is closed in the middle of a recording no longer keeps to itself that the text did not come.
 - **No empty files left behind.** A window you close on an empty page takes its empty `.md` with it, and so does an
   update. The audio and the `.raw.md` stay. What is lying there already stays as well for now.
 - A full disk no longer takes the text with the audio, and the audio file is whole up to the last seconds even if

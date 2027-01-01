@@ -312,6 +312,27 @@ public partial class MainWindow : Window, IEditorHost, IAttentionService
         return settings;
     }
 
+    private RecordingsWindow? recordings;
+
+    private void OnRecordingsClicked(object? sender, RoutedEventArgs e) => ShowRecordings();
+
+    internal RecordingsWindow? ShowRecordings()
+    {
+        if (recordings is not null)
+        {
+            recordings.Activate();
+            return recordings;
+        }
+
+        if (ViewModel is not { } viewModel)
+            return null;
+
+        recordings = new RecordingsWindow { DataContext = viewModel.OpenRecordings() };
+        recordings.Closed += (_, _) => recordings = null;
+        recordings.Show(this);
+        return recordings;
+    }
+
     private void OnCommandButtonPressed(object? sender, PointerPressedEventArgs e) =>
         ViewModel?.PressCommandButton();
 

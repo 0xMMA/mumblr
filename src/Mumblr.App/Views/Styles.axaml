@@ -563,6 +563,39 @@
         <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
     </Style>
 
+    <!-- The list of recordings. What is chosen is lifted, like everything else nobody is writing in. -->
+    <Style Selector="ListBox.recordings">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="8" />
+    </Style>
+    <Style Selector="ListBox.recordings ListBoxItem">
+        <Setter Property="Padding" Value="12,10" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="ListBox.recordings ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource BodyBrush}" />
+    </Style>
+    <Style Selector="ListBox.recordings ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource BodyBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+    </Style>
+    <Style Selector="ListBox.recordings TextBlock.words">
+        <Setter Property="FontFamily" Value="{StaticResource TextFont}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        <Setter Property="MaxLines" Value="2" />
+        <Setter Property="LineHeight" Value="20" />
+        <!-- The dots at the end are drawn a little wider than they are measured. -->
+        <Setter Property="Padding" Value="0,0,6,0" />
+    </Style>
+    <Style Selector="ListBox.recordings TextBlock.quiet.needy">
+        <Setter Property="Foreground" Value="{StaticResource NoticeBrush}" />
+    </Style>
+    <Style Selector="ListBox.recordings WrapPanel Button">
+        <Setter Property="Margin" Value="0,4,6,2" />
+    </Style>
+
     <!-- What is left to undo with, as a line that runs out. Plays once per card, over exactly the
          time the card stays (MainViewModel.EditCardLifetime). -->
     <Style Selector="Border.fuse">

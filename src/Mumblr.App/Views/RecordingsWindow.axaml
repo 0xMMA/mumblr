@@ -1,0 +1,77 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Mumblr.App.ViewModels"
+        x:Class="Mumblr.App.Views.RecordingsWindow"
+        x:DataType="vm:RecordingsViewModel"
+        Title="Recordings - mumblr"
+        Icon="avares://mumblr/Assets/mumblr.png"
+        Width="460" Height="600"
+        MinWidth="400" MinHeight="360"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Topmost="{Binding Main.IsInFront}"
+        Background="{StaticResource PageBrush}">
+
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="band" Padding="12,8">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Name="Footer" Classes="quiet" VerticalAlignment="Center" Margin="8,0" TextWrapping="Wrap"
+                           Text="{Binding Footer}" />
+                <Button Grid.Column="1" Theme="{StaticResource PlainButton}" Classes="small outlined"
+                        Content="Open folder" Command="{Binding Main.OpenFolderCommand}"
+                        ToolTip.Tip="{Binding Main.TargetDirectory}" />
+            </Grid>
+        </Border>
+
+        <Panel>
+            <TextBlock Classes="quiet" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
+                       TextWrapping="Wrap" Margin="40" IsVisible="{Binding IsEmpty}"
+                       Text="Nothing has been recorded in this folder yet. Every recording you make here shows up in this list." />
+
+            <ListBox Name="List" Classes="recordings" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}"
+                     IsVisible="{Binding !IsEmpty}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     AutomationProperties.Name="Recordings">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:RecordingRow">
+                        <StackPanel Spacing="3">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="{Binding When}" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="1" Classes="quiet" Text="{Binding Length}" VerticalAlignment="Center" />
+                            </Grid>
+                            <TextBlock Classes="words" Text="{Binding Beginning}" IsVisible="{Binding HasText}" />
+                            <TextBlock Classes="quiet" Classes.needy="{Binding NeedsSomebody}" TextWrapping="Wrap"
+                                       Text="{Binding Status}" IsVisible="{Binding HasStatus}" ToolTip.Tip="{Binding Reason}" />
+                            <WrapPanel IsVisible="{Binding ShowsActions}">
+                                <Button Theme="{StaticResource PlainButton}" Classes="small outlined" Content="Transcribe again"
+                                        IsVisible="{Binding OffersTranscribing}" IsEnabled="{Binding CanTranscribe}"
+                                        Command="{Binding $parent[Window].((vm:RecordingsViewModel)DataContext).TranscribeAgainCommand}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip.Tip="Sends what is missing to ElevenLabs once more. The text goes into the .raw.md of this recording." />
+                                <Button Theme="{StaticResource PlainButton}" Classes="small outlined" Content="Play"
+                                        IsVisible="{Binding HasAudio}"
+                                        Command="{Binding $parent[Window].((vm:RecordingsViewModel)DataContext).PlayCommand}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip.Tip="Opens the audio in your player" />
+                                <Button Theme="{StaticResource PlainButton}" Classes="small outlined" Content="Copy"
+                                        IsVisible="{Binding OffersText}"
+                                        Command="{Binding $parent[Window].((vm:RecordingsViewModel)DataContext).CopyCommand}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip.Tip="All that was said, as it was heard" />
+                                <Button Theme="{StaticResource PlainButton}" Classes="small outlined" Content="Put on the page"
+                                        IsVisible="{Binding OffersText}"
+                                        Command="{Binding $parent[Window].((vm:RecordingsViewModel)DataContext).PutOnPageCommand}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip.Tip="All that was said, at the end of your page. It can be undone." />
+                                <Button Theme="{StaticResource PlainButton}" Classes="small outlined" Content="Mark as done"
+                                        IsVisible="{Binding CanBeMarkedAsDone}"
+                                        Command="{Binding $parent[Window].((vm:RecordingsViewModel)DataContext).MarkAsDoneCommand}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip.Tip="Nothing was said in it, or you do not need the text. You can still transcribe it later." />
+                            </WrapPanel>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Panel>
+    </DockPanel>
+</Window>

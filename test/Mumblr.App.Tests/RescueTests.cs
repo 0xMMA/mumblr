@@ -10,6 +10,7 @@ using Mumblr.App.Views;
 using Mumblr.Core.Audio;
 using Mumblr.Core.Commands;
 using Mumblr.Core.Config;
+using Mumblr.Core.Documents;
 using Mumblr.Core.Stt;
 
 namespace Mumblr.App.Tests;
@@ -857,37 +858,40 @@ public sealed class RescueTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task An_update_does_not_take_the_offer_away()
+    public async Task An_update_leaves_what_is_missing_to_the_list()
     {
         updates.Outcome = UpdateService.UpdateCheck.Available;
         updates.AvailableVersion = "0.9.9";
         await OpenAsync();
         await LoseTakeAsync(1);
+
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+
+        updates.ApplyAttempts.ShouldBe(1);
+        Recording.CountMissing(workspace).ShouldBe(0, "this window still has it");
+        Recording.In(workspace, viewModel.DocumentPath).ShouldHaveSingleItem().State.ShouldBe(RecordingState.Missing);
+    }
+
+    [AvaloniaFact]
+    public async Task An_update_waits_for_a_text_that_is_on_its_way()
+    {
+        updates.Outcome = UpdateService.UpdateCheck.Available;
+        updates.AvailableVersion = "0.9.9";
+        await OpenAsync();
+        await LoseTakeAsync(1);
+        engines.ClipGate = new TaskCompletionSource();
+        engines.ClipText = "Da.";
+        var fetching = viewModel.TranscribeAgainCommand.ExecuteAsync(null);
 
         await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
         await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
         updates.ApplyAttempts.ShouldBe(0);
-        viewModel.StatusMessage.ShouldContain("has no text yet");
+        viewModel.StatusMessage.ShouldContain("being transcribed again");
 
-        viewModel.DismissLossCommand.Execute(null);
-        viewModel.IsWarning.ShouldBeFalse();
-        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
-        updates.ApplyAttempts.ShouldBe(1);
-    }
-
-    [AvaloniaFact]
-    public async Task And_the_refusal_goes_when_the_text_is_there()
-    {
-        updates.Outcome = UpdateService.UpdateCheck.Available;
-        updates.AvailableVersion = "0.9.9";
-        await OpenAsync();
-        await LoseTakeAsync(1);
-        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
-        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
-        viewModel.IsWarning.ShouldBeTrue();
-
-        engines.ClipText = "Da.";
-        await TranscribeAgainAsync();
+        engines.ClipGate.SetResult();
+        await fetching;
+        await SettleAsync();
         viewModel.IsWarning.ShouldBeFalse();
     }
 

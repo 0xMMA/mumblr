@@ -10,6 +10,8 @@ Everything the window does, in more detail than the [README](../README.md). What
 - `dictated-<timestamp>.wav`, the audio of everything you recorded in this window
 - `dictated-<timestamp>.raw.md`, what speech-to-text produced (after the dictionary pass) and nothing
   an LLM wrote
+- `dictated-<timestamp>.missing.json`, only while a recording is without some of its text: which part, so that it
+  can be fetched later
 
 Talk, press stop, record again, let Claude edit the result. The files stay on disk, where any Claude
 Code session can read them by path. Started from the taskbar or the start menu there is no current
@@ -140,10 +142,27 @@ After the recording the notice has two buttons:
   instead, and the card tells you to look for a part that is there twice. It is a step like any edit and can be undone. If it
   does not work yet, try again later.
 - **Open folder** shows the audio file, to keep it or to have it transcribed somewhere else. A program that says the
-  file is in use means this window: close it first.
+  file is in use means this window: close it first, or press **Play** under **Recordings**, which opens a copy.
 
 In Zen mode the notice stands beside the row, with the same buttons. Dismiss it and both are still in the `...` menu
-of the whole window. mumblr remembers what is missing only as long as the window is open; after that there is the file.
+of the whole window. Close the window, and the recording waits under **Recordings**.
+
+### Recordings
+
+**Recordings** in the `...` menu lists what was recorded in the folder of this window, newest first: when, how long, and
+how it begins. What has no text yet, or not all of it, is marked in amber and has **Transcribe again** beside it. That
+works for as long as the audio file is there, also next month, when there are credits again. When you open a window in a
+folder where something is missing, mumblr says so once.
+
+The text goes into the `.raw.md` of that recording, behind what is there already. Only the recording of the window you
+are in goes onto its page, in its place. Click a recording to **Play** it, to **Copy** what was said, or to **Put** it
+**on the page**, at the end of what you have there.
+
+A recording from before mumblr 0.5.1 has no note of what is missing. It is listed as without text when it has none,
+which may just mean that nothing was said. **Mark as done** takes the amber off, and you can still transcribe it
+later. So does transcribing it, if nothing is heard.
+
+What another mumblr window has open is in the list but cannot be touched from here.
 
 ## Editing with Claude
 

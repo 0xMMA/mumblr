@@ -75,6 +75,13 @@ public sealed class WavWriter : IDisposable
         return pcm;
     }
 
+    /// <summary>How much sound is in a file, by its size: the header is behind while it is being written. Zero without one.</summary>
+    public static long DataBytesIn(string path)
+    {
+        var file = new FileInfo(path);
+        return file.Exists ? Math.Max(0, file.Length - HeaderBytes) : 0;
+    }
+
     public void Dispose()
     {
         if (disposed)

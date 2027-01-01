@@ -786,6 +786,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         document = DictationDocument.Create(TargetDirectory);
         DocumentPath = document.MarkdownPath;
+        claim = DictationClaim.TryTake(DocumentPath);
 
         RefreshDevices();
         ApplyHotkeys();
@@ -811,6 +812,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         _ = CheckForUpdatesAsync();
         HerdrSearch = LookForHerdrAsync();
+        MissingSearch = LookForMissingAsync();
     }
 
     /// <summary>For the tests, which have to know that the answer is in.</summary>
@@ -1070,13 +1072,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void InstallUpdate()
     {
-        // What is missing is known to this window only, and the next one would not offer it.
-        if (IsTranscribingAgain || ShowsLoss)
+        // It is paid for, and the restart would throw it away. What is only missing can be fetched afterwards too.
+        if (IsTranscribingAgain || IsFetching)
         {
             UpdateActivity = UpdateActivity.None;
-            WarnAboutCommand(IsTranscribingAgain
-                ? "A recording is being transcribed again. Update when its text is there."
-                : "A recording has no text yet. Transcribe it again or dismiss the notice, then update.");
+            WarnAboutCommand("A recording is being transcribed again. Update when its text is there.");
             return;
         }
 
@@ -2363,7 +2363,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>The text on its way to a reader who did not hear it.</summary>
-    private string OutgoingText => CopiesNote ? $"{config.Copy.ResolveNote()}\n\n{editor.Text}" : editor.Text;
+    private string OutgoingText => Outgoing(editor.Text);
+
+    private string Outgoing(string text) => CopiesNote ? $"{config.Copy.ResolveNote()}\n\n{text}" : text;
 
     /// <summary>Copy, switch window, paste - in one press, for whoever works in herdr.</summary>
     [RelayCommand]
@@ -3234,19 +3236,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         engine = null;
         if (current is not null)
         {
-            // Committed words are only queued by this handler; the other two have nobody left to tell.
+            // Committed words are only queued by this handler, and a failure is only noted.
             current.PartialTranscript -= OnPartialTranscript;
-            current.Failed -= session?.OnFailed;
             engineStop = Task.Run(() => current.StopAsync());
         }
 
         // What is there already, in case Windows is signing out and does not wait for the rest.
+        var unfinished = session is { To: null } ? session : null;
         Try(Flush);
+        if (unfinished is not null)
+            Try(() => NoteWhatIsMissing(unfinished));
 
         // Realtime owes at most the last words. Batch owes the whole take: it is uploaded only now, and
         // the window is gone by this point, so nobody is kept waiting for it.
         Try(() => engineStop.Wait(TimeSpan.FromSeconds(SelectedSttMode == SttMode.Batch ? 60 : 6)));
         Try(DrainSegments);
+        Try(() => EndUnfinished(unfinished));
 
         // Fetched, and still waiting for the take that has just ended. Claude's half of an edit is no place for it.
         if (activeCommand is null)
@@ -3281,6 +3286,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         hotkeys.Dispose();
         capture.Dispose();
+        claim?.Dispose();
+        claim = null;
+        DropPlayedCopy();
 
         lock (wavGate)
         {

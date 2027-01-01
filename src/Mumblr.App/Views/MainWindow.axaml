@@ -401,6 +401,8 @@
                         <MenuFlyout Placement="TopEdgeAlignedRight">
                             <MenuItem Name="SettingsItem" Header="Settings" Click="OnSettingsClicked"
                                       ToolTip.Tip="Keyterms, replacements, languages, Zen mode, hotkeys, Claude's model" />
+                            <MenuItem Name="RecordingsItem" Header="Recordings" Click="OnRecordingsClicked"
+                                      ToolTip.Tip="What was recorded in this folder, and which of it has no text yet" />
                             <MenuItem Name="TranscribeAgainItem" Header="{Binding TranscribeAgainText}" Command="{Binding TranscribeAgainCommand}"
                                       IsVisible="{Binding HasLoss}" IsEnabled="{Binding CanTranscribeAgain}" />
                             <MenuItem Name="OpenFolderItem" Header="Open folder" Command="{Binding OpenFolderCommand}"

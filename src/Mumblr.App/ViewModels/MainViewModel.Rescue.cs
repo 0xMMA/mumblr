@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Mumblr.Core.Audio;
 using Mumblr.Core.Commands;
+using Mumblr.Core.Documents;
 using Mumblr.Core.State;
 using Mumblr.Core.Stt;
 using Mumblr.Core.Text;
@@ -34,8 +35,7 @@ public partial class MainViewModel
         /// <summary>Set when it is over. Until then it is still being recorded.</summary>
         public long? To { get; set; }
 
-        /// <summary>More than a tenth of a second. Less is no word, and ElevenLabs does not take it either.</summary>
-        public bool HasAudio => To is not { } to || to - From >= PcmFormat.BytesPerSecond / 10;
+        public bool HasAudio => To is not { } to || to - From >= Recording.LeastBytes;
 
         /// <summary>The disk did not take all of it.</summary>
         public bool IsPartial { get; set; }
@@ -66,6 +66,9 @@ public partial class MainViewModel
 
     /// <summary>In the order in which they were said.</summary>
     private readonly List<SttSession> lost = [];
+
+    /// <summary>Fetched and on the page, but the disk did not take it. After the window it would be gone.</summary>
+    private readonly List<SttSession> onThePageOnly = [];
 
     private readonly CancellationTokenSource rescueCancellation = new();
     private string lossReason = string.Empty;
@@ -172,7 +175,40 @@ public partial class MainViewModel
         if (!current.HasAudio)
             lost.Remove(current);
 
+        NoteWhatIsMissing();
         RefreshLoss();
+    }
+
+    /// <summary>
+    /// Beside the recording, for whoever finds it when this window is gone: the list of recordings, here or in
+    /// another window, next month.
+    /// </summary>
+    /// <param name="inDoubt">One that may still turn out well, if there is time for it.</param>
+    private void NoteWhatIsMissing(SttSession? inDoubt = null)
+    {
+        if (document is null)
+            return;
+
+        long spoken;
+        lock (wavGate)
+            spoken = wavWriter?.DataBytes ?? 0;
+
+        var missing = lost.Concat(onThePageOnly).ToList();
+        if (inDoubt is not null && !missing.Contains(inDoubt))
+            missing.Add(inDoubt);
+
+        try
+        {
+            new RecordingNote
+            {
+                Missing = [.. missing.OrderBy(m => m.From).Select(m => new MissingStretch(m.From, m.To, m.Failure))],
+                NoWords = missing.Count == 0 && spoken >= Recording.LeastBytes && !File.Exists(document.RawPath),
+            }.Save(document.MarkdownPath);
+        }
+        catch (Exception)
+        {
+            // The disk. That something is missing is on the screen, and that there is no note changes nothing about it.
+        }
     }
 
     private void LoseSession(SttSession? which, string reason)
@@ -205,6 +241,7 @@ public partial class MainViewModel
         lock (wavGate)
             CheckpointWav();
 
+        NoteWhatIsMissing();
         RefreshLoss();
     }
 
@@ -374,6 +411,7 @@ public partial class MainViewModel
                 }
                 catch (Exception ex)
                 {
+                    onThePageOnly.Add(spoken);
                     Warn($"The raw dictation file could not be written: {ex.Message}");
                 }
             }
@@ -381,8 +419,9 @@ public partial class MainViewModel
             lost.Remove(spoken);
         }
 
-        // That there is no text, when somebody wanted to update.
+        // That it is being transcribed, when somebody wanted to update.
         ClearCommandWarning();
+        NoteWhatIsMissing();
         RefreshLoss();
 
         if (text == before)
@@ -400,6 +439,14 @@ public partial class MainViewModel
                 ? "Your recording is at the end of the page. What had arrived of it was changed since, so look for a part that is there twice."
                 : "Your recording is on the page.",
         };
+        ShowOnPage(entry, before, text);
+        if (IsZen && !IsWarning)
+            Inform($"Your recording is on the page. {GoesAlong}", isAMiss: true);
+    }
+
+    /// <summary>Text that came from a recording and not from whoever is at the keyboard. Can be undone like an edit.</summary>
+    private void ShowOnPage(CommandLogItem entry, string before, string text)
+    {
         Stand(entry, before, text);
         CommandLog.Insert(0, entry);
 
@@ -414,8 +461,6 @@ public partial class MainViewModel
         RefreshUndo();
         ExpireEditCard();
         UpdateCounters();
-        if (IsZen && !IsWarning)
-            Inform($"Your recording is on the page. {GoesAlong}", isAMiss: true);
     }
 
     [RelayCommand]

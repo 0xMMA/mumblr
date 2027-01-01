@@ -195,6 +195,14 @@ lines verbatim.
   then the last word comes back twice.
 - **The microphone is open before the connection is,** so that nobody talks to a closed one. Both engines take audio
   before `StartAsync`, and whoever ends a take waits for `engineConnecting` first.
+- **Whether text is missing is known from `.missing.json`, and only when something is.** A recording with its text has no
+  note, and one without text and without a note is from before there were notes, or silent; nobody can tell, so the start
+  does not mention it. `lost` in the window is the truth as long as it is open, and `NoteWhatIsMissing` writes it down
+  after every change to it. A new way for text to go missing has to get into `lost`.
+- **A dictation that is open is held by a named mutex** (`DictationClaim`), not by a file: that would outlive a crash.
+  Another computer on the same share does not see it.
+- **The window holds its `.wav` open from the first take on.** Letting go of it between two takes looks like the fix for
+  players that refuse it, but then the player can hold it when the next take starts, and the recording comes first.
 - **A failure of the backend is posted to the UI thread, and the code behind a stop is faster.** Batch says so from
   inside `StopAsync`; To herdr then looked, saw no failure and sent the old text. `CloseEngineAsync` reads
   `SttSession.Reported` right after the stop. A fake that fails any other way does not show it.

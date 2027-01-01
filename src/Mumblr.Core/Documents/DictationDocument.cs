@@ -27,9 +27,7 @@ public sealed class DictationDocument
     /// <summary>
     /// What speech-to-text produced (after the dictionary pass), and only that. Commands rewrite
     /// the markdown in place and revert is one step at a time; this file is the words as spoken,
-    /// whatever ran over them. Nothing an LLM wrote ever lands here - and the file is read-only
-    /// on disk between appends, because Claude has Edit rights in this folder and a prompt is
-    /// not a guarantee.
+    /// whatever ran over them. See <see cref="RawFile"/>.
     /// </summary>
     public string RawPath { get; }
 
@@ -101,15 +99,10 @@ public sealed class DictationDocument
         // A page can be empty while the file is not.
         var first = RawText.Length == 0 && clearedPages.All(page => page.Length == 0);
 
-        SetReadOnly(false);
-        File.AppendAllText(RawPath, first ? text : separator + text);
+        RawFile.Append(RawPath, first ? text : separator + text);
 
         takePending = false;
         RawText += RawText.Length == 0 ? text : separator + text;
-
-        // After the mirror, and best effort: the chunk is already on disk, and failing to put the
-        // attribute back is not worth losing a segment over.
-        SetReadOnly(true);
     }
 
     /// <summary>
@@ -122,20 +115,6 @@ public sealed class DictationDocument
         takePending = true;
         AppendRaw(words);
         RawText = amended;
-    }
-
-    private void SetReadOnly(bool readOnly)
-    {
-        try
-        {
-            if (File.Exists(RawPath))
-                File.SetAttributes(RawPath, readOnly ? FileAttributes.ReadOnly : FileAttributes.Normal);
-        }
-        catch (Exception)
-        {
-            // The attribute is a guard rail, not the feature. A file system that will not carry it
-            // still gets the text.
-        }
     }
 
     /// <summary>The page was cleared: what is said from here on is a new original.</summary>
