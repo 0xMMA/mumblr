@@ -7,10 +7,11 @@ public static class PcmFormat
     public const int Channels = 1;
     public const int BitsPerSample = 16;
     public const int BytesPerSample = BitsPerSample / 8;
+    public const int BytesPerSecond = SampleRate * Channels * BytesPerSample;
 
     /// <summary>ElevenLabs realtime audio_format value matching this PCM format.</summary>
     public const string ElevenLabsAudioFormat = "pcm_16000";
 
     public static TimeSpan Duration(long byteCount) =>
-        TimeSpan.FromSeconds((double)byteCount / (SampleRate * Channels * BytesPerSample));
+        TimeSpan.FromSeconds((double)byteCount / BytesPerSecond);
 }

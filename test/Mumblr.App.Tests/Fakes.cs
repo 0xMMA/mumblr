@@ -82,8 +82,14 @@ public sealed class FakeCapture : IAudioCapture
     public bool IsCapturing { get; private set; }
     public List<string> StartedWith { get; } = [];
 
+    /// <summary>Thrown from <see cref="Start"/>, the way a microphone that is in use behaves.</summary>
+    public Exception? Refusal { get; set; }
+
     public void Start(string deviceId)
     {
+        if (Refusal is not null)
+            throw Refusal;
+
         StartedWith.Add(deviceId);
         IsCapturing = true;
     }
@@ -228,6 +234,12 @@ public sealed class FakeSttEngineFactory : ISttEngineFactory
     /// <summary>How much of the spoken command arrived.</summary>
     public int ClipBytes { get; private set; }
 
+    /// <summary>Everything that was handed in to be transcribed in one piece.</summary>
+    public List<byte[]> Clips { get; } = [];
+
+    /// <summary>One answer after the other, before <see cref="ClipText"/>.</summary>
+    public Queue<string> ClipTexts { get; } = new();
+
     public ISttEngine Create(SttMode mode)
     {
         var engine = new FakeSttEngine { Mode = mode, StartGate = NextStart };
@@ -244,6 +256,7 @@ public sealed class FakeSttEngineFactory : ISttEngineFactory
         public async Task<string> TranscribeAsync(byte[] pcm16, SttSessionOptions options, CancellationToken cancellationToken = default)
         {
             owner.ClipBytes = pcm16.Length;
+            owner.Clips.Add(pcm16);
 
             if (owner.ClipFailure is not null)
                 throw owner.ClipFailure;
@@ -251,7 +264,7 @@ public sealed class FakeSttEngineFactory : ISttEngineFactory
             if (owner.ClipGate is not null)
                 await owner.ClipGate.Task.WaitAsync(cancellationToken);
 
-            return owner.ClipText;
+            return owner.ClipTexts.TryDequeue(out var text) ? text : owner.ClipText;
         }
     }
 }

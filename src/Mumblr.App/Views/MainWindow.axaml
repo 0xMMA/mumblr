@@ -15,6 +15,37 @@
         Win32Properties.WindowCornerPreference="Round"
         Background="{StaticResource PageBrush}">
 
+    <Window.Resources>
+        <!-- Speech-to-text gave out. In the window over the page, in Zen mode beside the row. What matters first
+             is that nothing is lost, so that is what it says first. -->
+        <DataTemplate x:Key="LossNotice" x:DataType="vm:MainViewModel">
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8">
+                <StackPanel Spacing="2" Margin="0,4,0,0">
+                    <TextBlock Text="{Binding LossTitle}" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource NoticeBrush}" />
+                    <TextBlock Text="{Binding LossText}" TextWrapping="Wrap" MaxLines="6" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding LossText}" />
+                </StackPanel>
+                <Button Grid.Column="1" Theme="{StaticResource PlainButton}" Classes="small" VerticalAlignment="Top"
+                        Command="{Binding DismissLossCommand}" ToolTip.Tip="Dismiss. The recording stays, and so does the way to transcribe it, in the ... menu."
+                        AutomationProperties.Name="Dismiss">
+                    <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stroke="{StaticResource NoticeBrush}" StrokeThickness="1.5" StrokeLineCap="Round" />
+                </Button>
+                <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="8">
+                    <Button Theme="{StaticResource PlainButton}" Classes="small outlined"
+                            Content="{Binding TranscribeAgainText}"
+                            Command="{Binding TranscribeAgainCommand}"
+                            IsEnabled="{Binding CanTranscribeAgain}"
+                            IsVisible="{Binding !IsRecording}"
+                            ToolTip.Tip="Sends the recording to ElevenLabs once more and puts the text where it belongs. It can be undone." />
+                    <Button Theme="{StaticResource PlainButton}" Classes="small outlined"
+                            Content="Open folder"
+                            Command="{Binding OpenFolderCommand}"
+                            ToolTip.Tip="Shows the audio file in its folder" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+    </Window.Resources>
+
     <Panel>
 
     <!-- Three bands, and they are the app's two channels with the text between them: your voice
@@ -118,7 +149,11 @@
         </Border>
 
         <!-- something needs you -->
-        <Border Name="NoticeBar" Grid.Row="1" Background="{StaticResource NoticeDeepBrush}" Padding="16,8,8,8" IsVisible="{Binding IsWarning}">
+        <StackPanel Grid.Row="1">
+        <Border Name="LossBar" Background="{StaticResource NoticeDeepBrush}" Padding="16,8,8,12" IsVisible="{Binding ShowsLoss}">
+            <ContentControl Classes="column" Content="{Binding}" ContentTemplate="{StaticResource LossNotice}" />
+        </Border>
+        <Border Name="NoticeBar" Background="{StaticResource NoticeDeepBrush}" Padding="16,8,8,8" IsVisible="{Binding IsWarning}">
             <Grid Classes="column" ColumnDefinitions="*,Auto" ColumnSpacing="8">
                 <SelectableTextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" VerticalAlignment="Center"
                                      Foreground="{StaticResource NoticeBrush}" />
@@ -129,6 +164,7 @@
                 </Button>
             </Grid>
         </Border>
+        </StackPanel>
 
         <!-- the page -->
         <Panel Grid.Row="2" ClipToBounds="True">
@@ -365,6 +401,10 @@
                         <MenuFlyout Placement="TopEdgeAlignedRight">
                             <MenuItem Name="SettingsItem" Header="Settings" Click="OnSettingsClicked"
                                       ToolTip.Tip="Keyterms, replacements, languages, Zen mode, hotkeys, Claude's model" />
+                            <MenuItem Name="TranscribeAgainItem" Header="{Binding TranscribeAgainText}" Command="{Binding TranscribeAgainCommand}"
+                                      IsVisible="{Binding HasLoss}" IsEnabled="{Binding CanTranscribeAgain}" />
+                            <MenuItem Name="OpenFolderItem" Header="Open folder" Command="{Binding OpenFolderCommand}"
+                                      ToolTip.Tip="Where the text and the audio of this window are" />
                             <MenuItem Header="{Binding HotkeyMenuText}" Command="{Binding ToggleHotkeysCommand}"
                                       ToolTip.Tip="{Binding HotkeySwitchTooltip}" />
                             <MenuItem Header="{Binding VersionButtonText}" Command="{Binding UseVersionButtonCommand}" />
@@ -433,7 +473,11 @@
                  is no room above. -->
             <Popup Name="ZenNotice" PlacementTarget="ZenRow" Placement="TopEdgeAlignedRight" VerticalOffset="-8"
                    Topmost="True" IsLightDismissEnabled="False" IsOpen="{Binding HasZenNotice, Mode=OneWay}">
-                <Border Classes="floating" Classes.failed="{Binding ZenNoticeNeedsYou}" Width="320" Padding="14,8,8,8">
+                <StackPanel Width="320" Spacing="8">
+                <Border Classes="floating failed" Padding="14,8,8,12" IsVisible="{Binding ShowsLoss}">
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource LossNotice}" />
+                </Border>
+                <Border Classes="floating" Classes.failed="{Binding ZenNoticeNeedsYou}" Padding="14,8,8,8" IsVisible="{Binding HasZenMessage}">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <TextBlock Text="{Binding ZenNotice}" TextWrapping="Wrap" VerticalAlignment="Center" />
                         <Button Grid.Column="1" Theme="{StaticResource PlainButton}" Classes="small drawn" VerticalAlignment="Top"
@@ -443,6 +487,7 @@
                         </Button>
                     </Grid>
                 </Border>
+                </StackPanel>
             </Popup>
         </Grid>
     </Border>

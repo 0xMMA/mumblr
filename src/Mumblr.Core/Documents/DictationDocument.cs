@@ -1,3 +1,5 @@
+using Mumblr.Core.Text;
+
 namespace Mumblr.Core.Documents;
 
 /// <summary>
@@ -102,6 +104,18 @@ public sealed class DictationDocument
         // After the mirror, and best effort: the chunk is already on disk, and failing to put the
         // attribute back is not worth losing a segment over.
         SetReadOnly(true);
+    }
+
+    /// <summary>
+    /// A recording transcribed after the fact. The file only ever grows, so there it follows what had arrived of
+    /// it; the page's own original has it once, in its place.
+    /// </summary>
+    public void AmendRaw(Passage place, string words)
+    {
+        var amended = place.Put(RawText, words, "\n\n");
+        takePending = true;
+        AppendRaw(words);
+        RawText = amended;
     }
 
     private void SetReadOnly(bool readOnly)

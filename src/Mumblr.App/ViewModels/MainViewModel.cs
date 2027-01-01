@@ -430,6 +430,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CommandButtonText));
         OnPropertyChanged(nameof(ComposerHint));
         RefreshTextActions();
+        RefreshLoss();
     }
 
     /// <summary>What can be done with the text as it is, and by whom it is being written.</summary>
@@ -521,6 +522,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ? string.Empty
         : !IsRecording
             ? "Press Record and think out loud."
+            : SessionIsLost
+                ? "Recording, without the text for now."
             : SelectedSttMode == SttMode.Realtime
                 ? "Listening. Your words appear here."
                 : "Recording. The text arrives when you stop.";
@@ -708,7 +711,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         : MessageIsFresh && messageIsAMiss ? StatusMessage
         : string.Empty;
 
-    public bool HasZenNotice => IsZen && ZenNotice.Length > 0;
+    public bool HasZenMessage => ZenNotice.Length > 0;
+
+    public bool HasZenNotice => IsZen && (HasZenMessage || ShowsLoss);
 
     public bool ZenNoticeNeedsYou => IsWarning || FailedEdit is not null;
 
@@ -718,6 +723,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(ZenNotice));
         OnPropertyChanged(nameof(ZenNoticeNeedsYou));
+        OnPropertyChanged(nameof(HasZenMessage));
         OnPropertyChanged(nameof(HasZenNotice));
     }
 
@@ -1139,7 +1145,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         finally
         {
             recordingStart = null;
+            RefreshLoss();
         }
+
+        // It did not come up, and something has been waiting for that.
+        PutBack();
 
         // Nothing came of it, and a change to the settings file may have been waiting for it.
         if (ApplyPendingConfigReload() && !IsWarning)
@@ -1149,6 +1159,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task OpenRecordingAsync(DictationDocument document, AudioDeviceInfo device)
     {
         recordingFailure = null;
+        takes++;
         stopRequested = false;
         CloseEditCard();
         IsHistoryOpen = false;
@@ -1180,6 +1191,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             Warn($"The recording could not start: {ex.Message}");
             await SafeStopEngineAsync();
+            EndSession();
             if (!capturingCommandClip)
                 capture.Stop();
             EngineStatus = "idle";
@@ -1208,6 +1220,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         await SafeStopEngineAsync();
         DrainSegments();
+        EndSession();
 
         // A command got in. It was pressed deliberately, so it runs - and FinishCommandAsync ends
         // the take afterwards instead of resuming it. Both presses are honoured that way; saying
@@ -1252,7 +1265,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // it may have a warning of its own, and that one stands.
         var reloaded = ApplyPendingConfigReload();
 
-        if (recordingFailure is { Length: > 0 })
+        // What can be fetched again has a notice of its own, and it has more to say now than during the take.
+        if (LossCoversFailure)
+        {
+            lossDismissed = false;
+            RefreshLoss();
+        }
+        else if (recordingFailure is { Length: > 0 })
             Warn($"{recordingFailure} - stopped.");
         else if (!IsWarning)
         {
@@ -1266,17 +1285,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// False when it was stopped again before it was up. The caller must not open the microphone then,
-    /// because whoever did the stopping is done and nobody would close it.
+    /// because whoever did the stopping is done and nobody would close it. True also when speech-to-text
+    /// could not be reached: the recording goes on without it.
     /// </summary>
     private async Task<bool> StartEngineAsync()
     {
         var options = SttSessionOptionsFactory.ForRecording(config, SelectedSttMode);
 
         var started = engine = engineFactory.Create(SelectedSttMode);
+        var begun = BeginSession();
 
         started.SegmentCommitted += OnSegmentCommitted;
         started.PartialTranscript += OnPartialTranscript;
-        started.Failed += OnEngineFailed;
+        started.Failed += begun.OnFailed;
 
         EngineStatus = "connecting";
 
@@ -1288,9 +1309,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             return false;
         }
+        catch (Exception ex)
+        {
+            // Without it, then. Whoever pressed Record is talking already and may not be looking; what they say
+            // goes to the file, and its text can be fetched afterwards.
+            engine = null;
+            EngineStatus = "error";
+            PlaceSession(begun);
+            LoseSession(begun, ex.Message);
+            await started.DisposeAsync();
+            return true;
+        }
 
         if (!ReferenceEquals(engine, started))
             return false;
+
+        PlaceSession(begun);
 
         // Realtime returns from StartAsync once the websocket is up, so "connected" is a fact
         // rather than a guess. Batch holds the audio locally until stop, and says so.
@@ -1308,13 +1342,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (engine is { } current)
         {
             engine = null;
-            engineClosing = CloseEngineAsync(current);
+            engineClosing = CloseEngineAsync(current, session);
         }
 
         return engineClosing;
     }
 
-    private async Task CloseEngineAsync(ISttEngine current)
+    private async Task CloseEngineAsync(ISttEngine current, SttSession? its)
     {
         try
         {
@@ -1327,13 +1361,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // Batch raises its failures here and nowhere else, so clearing the status before this
             // await meant the batch backend could never show one.
             EngineStatus = "error";
-            FailRecording($"Transcription failed: {ex.Message}");
+            LoseSession(its, $"Transcription failed: {ex.Message}");
         }
         finally
         {
             current.SegmentCommitted -= OnSegmentCommitted;
             current.PartialTranscript -= OnPartialTranscript;
-            current.Failed -= OnEngineFailed;
+            current.Failed -= its?.OnFailed;
             await current.DisposeAsync();
         }
     }
@@ -1350,15 +1384,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        lock (wavGate)
-            wavWriter?.Write(pcm.Span);
+        WriteWav(pcm.Span);
 
-        var current = engine;
+        var (current, its) = (engine, session);
         if (current is not null)
-            _ = PushAsync(current, pcm);
+            _ = PushAsync(current, its, pcm);
     }
 
-    private async Task PushAsync(ISttEngine target, ReadOnlyMemory<byte> pcm)
+    private async Task PushAsync(ISttEngine target, SttSession? its, ReadOnlyMemory<byte> pcm)
     {
         try
         {
@@ -1366,7 +1399,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            Dispatcher.UIThread.Post(() => FailRecording($"Audio upload failed: {ex.Message}"));
+            Dispatcher.UIThread.Post(() => LoseSession(its, $"Audio upload failed: {ex.Message}"));
         }
     }
 
@@ -1378,12 +1411,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnPartialTranscript(string text) => Dispatcher.UIThread.Post(() => PreviewText = text);
 
-    private void OnEngineFailed(Exception ex) => Dispatcher.UIThread.Post(() =>
+    private void OnEngineFailed(SttSession its, Exception ex) => Dispatcher.UIThread.Post(() =>
     {
         if (engine is not null)
             EngineStatus = "error";
 
-        FailRecording(ex.Message);
+        LoseSession(its, ex.Message);
     });
 
     /// <summary>Cheap facts about the buffer, which is the only source that can change.</summary>
@@ -1427,6 +1460,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             editor.Insert(offset, chunk);
             insertOffset = offset + chunk.Length;
+            if (session is { } speaking)
+                speaking.Page.Written += chunk;
 
             foreach (var item in standing)
                 item.SaidSince.Add(text);
@@ -1516,6 +1551,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 // Its text has to be in the file before Claude reads it.
                 await SafeStopEngineAsync();
                 DrainSegments();
+                EndSession();
             }
 
             PreviewText = string.Empty;
@@ -1904,6 +1940,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 // an abandoned one keeps its websocket and its event subscriptions.
                 await SafeStopEngineAsync();
                 capture.Stop();
+                EndSession();
                 FailRecording($"Could not resume recording: {ex.Message}");
                 machine.TryStopRecording();
                 RefreshState();
@@ -2209,7 +2246,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             // Something is missing, which is being said. What there is stays, for a second press.
             if (isClosing || recordingFailure is not null)
+            {
+                NoteLoss("Not copied.");
                 return;
+            }
 
             if (machine.State != SessionState.Idle || IsCommandActive)
             {
@@ -2254,6 +2294,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         JustCopied = true;
         copiedExpiry.Restart();
+        lossNote = string.Empty;
+        RefreshLoss();
         if (warningIsAboutCopy)
             IsWarning = false;
         if (!IsWarning)
@@ -2300,6 +2342,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 // Something is missing, which is being said. That the rest has not gone out belongs to it.
                 if (recordingFailure is not null)
                 {
+                    if (NoteLoss("Not sent to herdr."))
+                        return;
+
                     var failure = StatusMessage;
                     Warn($"{failure.TrimEnd('.')}. Not sent to herdr.");
                     failureUnderNotSent = (StatusMessage, failure);
@@ -2348,6 +2393,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         JustSent = true;
         sentExpiry.Restart();
+        lossNote = string.Empty;
+        RefreshLoss();
         if (warningIsAboutHerdr)
             IsWarning = false;
         // It has been sent now. That the take broke off is as true as before.
@@ -3030,6 +3077,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanToggleHotkeys));
         ToggleHotkeysCommand.NotifyCanExecuteChanged();
         ToggleRecordingCommand.NotifyCanExecuteChanged();
+        PutBackSoon();
     }
 
     /// <summary>Something happened. Said once, in the footer, for a few seconds.</summary>
@@ -3118,6 +3166,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // Kills Claude inside the call. Left running it would go on editing a file nobody is looking at,
         // with no undo for what it does.
         Try(() => commandCancellation?.Cancel());
+        Try(rescueCancellation.Cancel);
         Try(capture.Stop);
 
         var current = engine;
@@ -3126,7 +3175,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             // Committed words are only queued by this handler; the other two have nobody left to tell.
             current.PartialTranscript -= OnPartialTranscript;
-            current.Failed -= OnEngineFailed;
+            current.Failed -= session?.OnFailed;
             engineStop = Task.Run(() => current.StopAsync());
         }
 
@@ -3137,6 +3186,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // the window is gone by this point, so nobody is kept waiting for it.
         Try(() => engineStop.Wait(TimeSpan.FromSeconds(SelectedSttMode == SttMode.Batch ? 60 : 6)));
         Try(DrainSegments);
+
+        // Fetched, and still waiting for the take that has just ended. Claude's half of an edit is no place for it.
+        if (activeCommand is null)
+            Try(PutBackNow);
         Try(Flush);
         Dispose();
 
@@ -3169,7 +3222,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         lock (wavGate)
         {
-            wavWriter?.Dispose();
+            try
+            {
+                wavWriter?.Dispose();
+            }
+            catch (Exception)
+            {
+                // A full disk, which has been said. It must not keep the window from closing.
+            }
+
             wavWriter = null;
         }
 

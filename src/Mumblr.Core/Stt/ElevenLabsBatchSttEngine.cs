@@ -114,7 +114,7 @@ public sealed class ElevenLabsBatchSttEngine : ISttEngine, IClipTranscriber
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"ElevenLabs speech-to-text failed ({(int)response.StatusCode}): {Truncate(body)}");
+            throw new HttpRequestException(ElevenLabsError.FromResponse((int)response.StatusCode, body));
 
         return ExtractText(body);
     }
@@ -135,8 +135,6 @@ public sealed class ElevenLabsBatchSttEngine : ISttEngine, IClipTranscriber
 
         return string.Empty;
     }
-
-    private static string Truncate(string value) => value.Length <= 400 ? value : value[..400] + "...";
 
     public ValueTask DisposeAsync()
     {

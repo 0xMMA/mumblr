@@ -21,6 +21,7 @@ public sealed class WindowLayoutTests : IDisposable
 {
     private readonly string workspace = Path.Combine(Path.GetTempPath(), $"mumblr-{Guid.NewGuid():N}");
     private readonly FakeSttEngineFactory engines = new();
+    private readonly FakeCapture capture = new();
     private readonly FakeHerdr herdr = new() { Installed = true };
     private MainViewModel? viewModel;
     private MainWindow? window;
@@ -48,7 +49,7 @@ public sealed class WindowLayoutTests : IDisposable
 
         window = new MainWindow();
         viewModel = new MainViewModel(
-            workspace, window, store, devices, new FakeCapture(), new FakeHotkeyService(),
+            workspace, window, store, devices, capture, new FakeHotkeyService(),
             new FakeClaudeRunner(), engines, new FakeUpdateService(),
             skills: new FakeSkills(),
             fileWatcherFactory: (_, _, _) => new NoWatcher(),
@@ -125,6 +126,26 @@ public sealed class WindowLayoutTests : IDisposable
         viewModel.Composer.Text = "ein Befehl, der so lang ist, dass er in dem Feld ganz sicher umbrechen muss und zwar mehr als einmal";
         Settle();
         Controls(window).Select(c => c.Name).ShouldContain("ClearButton");
+        ShouldFit(window);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(null, null)]
+    [InlineData(400.0, 420.0)]
+    public async Task A_lost_recording_and_a_warning_have_room(double? width, double? height)
+    {
+        var window = Show(width);
+        window.Height = height ?? window.Height;
+        await viewModel!.ToggleRecordingCommand.ExecuteAsync(null);
+        capture.Emit(new byte[320]);
+        engines.Last!.Fail(new InvalidOperationException("ElevenLabs realtime error (input_error): " + string.Join(' ', Enumerable.Repeat("a long answer", 12))));
+        Settle();
+        ShouldFit(window);
+
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        Settle();
+        viewModel.ShowsLoss.ShouldBeTrue();
+        Controls(window).Select(c => c.Name).ShouldContain("Button Transcribe again");
         ShouldFit(window);
     }
 

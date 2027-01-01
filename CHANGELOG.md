@@ -5,6 +5,15 @@ release.
 
 ## 0.5.1
 
+- **A dictation outlives speech-to-text.** When your ElevenLabs credits run out or the connection breaks, mumblr
+  says so at once, in Zen mode too, and that your words are safe: it goes on recording into the audio file.
+  Afterwards **Transcribe again** puts the text where it belongs, as often as it takes, and **Open folder** shows
+  you the file. The offer stands as long as the window is open; the file stays.
+- **Recording starts without a connection, too.** Until now Record gave up when ElevenLabs could not be reached,
+  and whoever was not looking talked to nobody.
+- **Open folder** is in the `...` menu, for when you started mumblr from the taskbar and wonder where the files
+  went. That is `mumblr` in your documents.
+- A full disk no longer takes the text with the audio, and the audio file can be played while the window is open.
 - **Replacements also find a name with an s and with hyphens.** With `bridog` -> `Bridork`, "Bridogs" becomes
   "Bridorks", and with `cloud code` -> `Claude Code`, "Cloud-Code-Fenster" becomes "Claude-Code-Fenster". This
   goes for the entries you have already, but only where the word begins with a capital, and for the s from five

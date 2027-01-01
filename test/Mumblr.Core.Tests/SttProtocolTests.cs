@@ -121,6 +121,21 @@ public class BatchSttProtocolTests
         committed.ShouldBe(["hallo aus dem Test"]);
         server.UploadedWav.Length.ShouldBe(44 + 3200);
     }
+
+    [Theory]
+    [InlineData("""{"detail":{"status":"quota_exceeded","message":"This request exceeds your quota of 10000."}}""", "Your ElevenLabs credits are used up")]
+    [InlineData("""{"detail":{"status":"other","message":"The model is asleep."}}""", "ElevenLabs speech-to-text failed (401): The model is asleep.")]
+    [InlineData("""{"detail":"invalid api key"}""", "ElevenLabs speech-to-text failed (401): invalid api key")]
+    [InlineData("""{"detail":[{"msg":"no"}]}""", """ElevenLabs speech-to-text failed (401): {"detail":[{"msg":"no"}]}""")]
+    [InlineData("<html>Bad gateway</html>", "ElevenLabs speech-to-text failed (401): <html>Bad gateway</html>")]
+    public void A_refusal_is_a_sentence_where_there_is_one(string body, string expected) =>
+        ElevenLabsError.FromResponse(401, body).ShouldBe(expected);
+
+    [Theory]
+    [InlineData("quota_exceeded", "Your ElevenLabs credits are used up")]
+    [InlineData("rate_limited", "ElevenLabs realtime error (rate_limited): no")]
+    public void So_is_one_in_a_session(string type, string expected) =>
+        ElevenLabsError.FromSession(type, "no").ShouldBe(expected);
 }
 
 public class RealtimeSttProtocolTests

@@ -3,16 +3,21 @@ using System.Buffers.Binary;
 namespace Mumblr.Core.Audio;
 
 /// <summary>
-/// Writes 16 kHz mono PCM16 to a WAV file as it arrives and patches the RIFF sizes on close,
-/// so the recording survives even if the app dies mid-session.
+/// Writes 16 kHz mono PCM16 to a WAV file as it arrives and keeps the RIFF sizes up to date, so the
+/// recording survives even if the app dies mid-session: with a length of zero in front, a player shows
+/// a file full of words as empty.
 /// </summary>
 public sealed class WavWriter : IDisposable
 {
     private const int HeaderBytes = 44;
 
+    /// <summary>Five seconds. What a crash can cost at most.</summary>
+    private const int CheckpointEvery = 5 * PcmFormat.BytesPerSecond;
+
     private readonly Stream stream;
     private readonly bool ownsStream;
     private long dataBytes;
+    private long checkpoint;
     private bool disposed;
 
     public WavWriter(string path) : this(new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read), ownsStream: true)
@@ -36,9 +41,34 @@ public sealed class WavWriter : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         stream.Write(pcm);
         dataBytes += pcm.Length;
+
+        if (dataBytes - checkpoint >= CheckpointEvery)
+            Checkpoint();
     }
 
-    public void Flush() => stream.Flush();
+    /// <summary>From here on the file can be opened by somebody else, with everything that is in it so far.</summary>
+    public void Checkpoint()
+    {
+        if (disposed || !stream.CanSeek)
+            return;
+
+        checkpoint = dataBytes;
+        stream.Seek(0, SeekOrigin.Begin);
+        WriteHeader(dataBytes);
+        stream.Seek(0, SeekOrigin.End);
+        stream.Flush();
+    }
+
+    /// <summary>A stretch of a recording that may still be written to, without its header.</summary>
+    public static byte[] ReadPcm(string path, long from, long to)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        file.Seek(HeaderBytes + from, SeekOrigin.Begin);
+
+        var pcm = new byte[to - from];
+        file.ReadExactly(pcm);
+        return pcm;
+    }
 
     public void Dispose()
     {

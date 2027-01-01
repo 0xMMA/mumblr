@@ -322,7 +322,7 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
 
             default:
                 if (message.Error is { Length: > 0 })
-                    Fail(new InvalidOperationException($"ElevenLabs realtime error ({message.Type}): {message.Error}"));
+                    Fail(new InvalidOperationException(ElevenLabsError.FromSession(message.Type, message.Error)));
                 break;
         }
     }

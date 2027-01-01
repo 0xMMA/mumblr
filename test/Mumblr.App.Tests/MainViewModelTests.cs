@@ -1083,8 +1083,8 @@ public sealed class MainViewModelTests : IDisposable
         updates.Gate.SetResult();
         await switching;
 
-        viewModel.IsWarning.ShouldBeTrue();
-        viewModel.StatusMessage.ShouldContain("connection lost");
+        viewModel.ShowsLoss.ShouldBeTrue();
+        viewModel.LossText.ShouldContain("connection lost");
         viewModel.HasUpdate.ShouldBeTrue();
     }
 
@@ -1749,9 +1749,11 @@ public sealed class MainViewModelTests : IDisposable
         viewModel.OnConfigFileChanged();
         viewModel.HotkeysEnabled.ShouldBeTrue();
 
-        connecting.SetException(new InvalidOperationException("refused"));
+        capture.Refusal = new InvalidOperationException("in use");
+        connecting.SetResult();
         await starting;
 
+        viewModel.IsRecording.ShouldBeFalse();
         viewModel.HotkeysEnabled.ShouldBeFalse();
     }
 

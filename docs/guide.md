@@ -7,12 +7,16 @@ Everything the window does, in more detail than the [README](../README.md). What
 
 `mumblr .` creates `dictated-<timestamp>.md` in the current folder and opens a window. Next to it go:
 
-- `dictated-<timestamp>.wav`, the audio
+- `dictated-<timestamp>.wav`, the audio of everything you recorded in this window
 - `dictated-<timestamp>.raw.md`, what speech-to-text produced (after the dictionary pass) and nothing
   an LLM wrote
 
 Talk, press stop, record again, let Claude edit the result. The files stay on disk, where any Claude
-Code session can read them by path.
+Code session can read them by path. Started from the taskbar or the start menu there is no current
+folder, and they go to `mumblr` in your documents. **Open folder** in the `...` menu takes you there.
+
+The `.md` is what is on the page right now. It is empty until you have said something, and again after
+the page has been cleared, which **To herdr** does as well. What you said is in the `.raw.md` either way.
 
 ## The window
 
@@ -40,7 +44,7 @@ At the bottom:
 - **The pin** keeps the window in front of all others, so it can float over the terminal it is
   feeding. It is remembered for the next start.
 - **The button beside it** goes to [Zen mode](#zen-mode).
-- **`...`** has the [settings](settings.md), the hotkeys and the updates.
+- **`...`** has the [settings](settings.md), the folder with your files, the hotkeys and the updates.
 
 <img src="assets/herdr.png" width="400" alt="The window with the pin at the bottom switched on, and To herdr next to Copy." />
 
@@ -116,6 +120,23 @@ box. When a short take in another language throws the detection off, the languag
 language for the next recording and for spoken commands. In Realtime the other languages in its list
 stay allowed next to the one you picked; the settings have more to add. Client side there is a deterministic
 dictionary pass with no LLM involved (`clod code` -> `Claude Code`).
+
+### When the text does not come
+
+Your credits are used up, the connection is gone, ElevenLabs has a bad day: what you say is in the audio file
+before anybody transcribes it, so it is not lost. mumblr says so the moment it happens, and goes on recording. That
+is also so when ElevenLabs cannot be reached at all - press Record and talk. In **Batch** nobody is asked before
+you stop, so that is when you hear of it.
+
+After the recording the notice has two buttons:
+
+- **Transcribe again** sends that recording to ElevenLabs once more, with the Batch model, and puts the text in the
+  place of whatever had arrived of it. If you have changed that part since, the text goes to the end of the page
+  instead. It is a step like any edit and can be undone. If it does not work yet, try again later.
+- **Open folder** shows the audio file, to play it, to keep it or to have it transcribed somewhere else.
+
+Dismiss the notice and both are still in the `...` menu. mumblr remembers what is missing only as long as the window
+is open; after that there is the file.
 
 ## Editing with Claude
 

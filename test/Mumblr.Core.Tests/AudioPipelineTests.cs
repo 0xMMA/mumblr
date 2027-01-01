@@ -183,4 +183,52 @@ public class WavWriterTests
     {
         PcmFormat.Duration(32_000).ShouldBe(TimeSpan.FromSeconds(1));
     }
+
+    [Fact]
+    public void A_recording_that_is_still_running_can_be_played_and_read()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"mumblr-{Guid.NewGuid():N}.wav");
+        try
+        {
+            using var writer = new WavWriter(path);
+            writer.Write([.. Enumerable.Repeat((byte)1, 320)]);
+            writer.Checkpoint();
+            writer.Write([.. Enumerable.Repeat((byte)2, 320)]);
+            writer.Checkpoint();
+
+            ReadShared(path)[40..44].ShouldBe(BitConverter.GetBytes(640));
+            WavWriter.ReadPcm(path, 160, 480).ShouldBe([.. Enumerable.Repeat((byte)1, 160), .. Enumerable.Repeat((byte)2, 160)]);
+
+            writer.Write(new byte[320]);
+            writer.Dispose();
+            ReadShared(path).Length.ShouldBe(44 + 960);
+            ReadShared(path)[40..44].ShouldBe(BitConverter.GetBytes(960));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void A_crash_costs_five_seconds_at_most()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new WavWriter(stream, ownsStream: false);
+
+        for (var second = 0; second < 12; second++)
+            writer.Write(new byte[PcmFormat.BytesPerSecond]);
+
+        // Nobody has closed it.
+        BitConverter.ToInt32(stream.ToArray(), 40).ShouldBe(10 * PcmFormat.BytesPerSecond);
+        stream.Length.ShouldBe(44 + (12 * PcmFormat.BytesPerSecond));
+    }
+
+    private static byte[] ReadShared(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var bytes = new byte[file.Length];
+        file.ReadExactly(bytes);
+        return bytes;
+    }
 }
