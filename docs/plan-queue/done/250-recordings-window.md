@@ -31,7 +31,7 @@ there. What is missing stands out and can be fetched from there.
 - [x] A few hundred files open without a wait.
 
 ## Decisions
-- The folder of this window only, as Michael described it on 2027-01-01. No search over the whole disk.
+- The folder of this window only, as it was described on 2027-01-01. No search over the whole disk.
 - It is a list for finding and fetching. Reading and editing stay on the page.
 
 ## Out of scope

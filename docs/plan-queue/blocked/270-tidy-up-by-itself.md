@@ -10,7 +10,7 @@ For whoever has cleared out by hand a few times and does not want to think of it
 the recordings for so long and no longer.
 
 ## Acceptance
-- [ ] Settled with Michael first: whether audio and text go together or the audio sooner, and whether it
+- [ ] Settled first: whether audio and text go together or the audio sooner, and whether it
       applies to every folder or only to `mumblr` in the documents.
 - [ ] Off until somebody switches it on, in the settings window.
 - [ ] It uses the rules of `260-tidy-up`: recycle bin, only mumblr's own files, nothing that is open, and never a
@@ -19,4 +19,4 @@ the recordings for so long and no longer.
 - [ ] The setting says in its own line what will be gone and when.
 
 ## Decisions
-- Michael asked for it on 2027-01-01, not sure yet what it should look like. It comes last for that reason.
+- Asked for on 2027-01-01, without knowing yet what it should look like. It comes last for that reason.

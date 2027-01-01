@@ -27,7 +27,7 @@ surfaced.
 ## Decisions
 - Do not fabricate the screenshot. It has to be taken on Windows with the app running, which
   no agent here can do. Reference the path, create `docs/assets/` with the directory in
-  place, and note in `## Log` that the image is missing — Michael drops the file in.
+  place, and note in `## Log` that the image is missing — it is dropped in by hand.
 - Badges come from shields.io against public endpoints. No new dependency, no image checked
   into the repo except the screenshot.
 
@@ -42,8 +42,8 @@ surfaced.
   against the live endpoints rather than assumed. A badge reading "repo not found" is worse than
   no badge - the same rule the task states about a missing workflow - so the head carries static
   platform and stack badges plus a line of links, and the working CI/release markup sits in an
-  HTML comment right above it, ready to swap in the moment the repo goes public. That is Michael's
-  call, not a task decision.
+  HTML comment right above it, ready to swap in the moment the repo goes public. That is the
+  maintainer's call, not a task decision.
 - No license badge: there is no LICENSE file in the repo.
 - No tests-count badge either. It would have to be edited by hand on every added test, and a stale
   number on the front page is a lie with a long half-life.

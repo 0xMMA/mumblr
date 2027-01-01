@@ -21,10 +21,10 @@ sidebar, be understood at a glance, and do that loop without the typing.
 - [x] README, `RELEASE_NOTES.md` and `AGENTS.md` describe the window as it is.
 
 ## Decisions
-- Michael: the note is on by default, with the switch at Copy rather than in a menu.
-- Michael: narrow by default, "almost like a sidebar hacked in", readable when maximized.
-- Michael: Grammar and Prompt go into the `/` menu.
-- Michael: after an edit something small that leaves by itself; the history is opt-in.
+- The note is on by default, with the switch at Copy rather than in a menu.
+- Narrow by default, "almost like a sidebar hacked in", readable when maximized.
+- Grammar and Prompt go into the `/` menu.
+- After an edit something small that leaves by itself; the history is opt-in.
 - Skills are read as text and only from the user's own `.claude`. `--safe-mode` stays, because the
   hooks it switches off would touch the dictation.
 - A failed or cancelled command goes back into the field instead of getting a retry button.

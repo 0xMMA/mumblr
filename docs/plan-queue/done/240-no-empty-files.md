@@ -9,7 +9,7 @@ track: main
 Every start creates `dictated-<timestamp>.md` at once, so that a Claude Code session can be pointed at it
 before the first word. Two things leave it at 0 bytes: a window that was closed without a word, and a page that
 was cleared, which To herdr does every time. In a folder that is used for weeks, `mumblr` in the documents above
-all, most of the files are empty and look broken. Michael found them on 2027-01-01 and took them for a fault.
+all, most of the files are empty and look broken. They were reported on 2027-01-01 as a fault.
 
 ## Acceptance
 - [x] A window that closes without anything said or typed in it leaves no file.

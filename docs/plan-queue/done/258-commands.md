@@ -6,7 +6,7 @@ track: main
 # An agent keeps the list of keyterms
 
 ## Intent
-Michael dictates to a Claude Code that knows his campaign. It sees that the same name comes out wrong again and again,
+Somebody dictates to a Claude Code that knows their campaign. It sees that the same name comes out wrong again and again,
 and it is the one to write it down. For that it needs a command that explains itself, and no settings file to edit.
 
 ## Acceptance

@@ -32,7 +32,7 @@ list.
 - Passing the keyterms or any vocabulary to Claude.
 
 ## Log
-- The first live run merged "Jannik" and "Yannick" into one person. Michael: rather leave a double
+- The first live run merged "Jannik" and "Yannick" into one person. Decided: rather leave a double
   spelling than merge two people. The header now says two spellings of a name may be two people
   and to leave both when unsure; the live test asserts both survive, and the next run kept them
   and said why in the summary.

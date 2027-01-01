@@ -14,7 +14,7 @@ It is also what somebody without herdr is missing: one terminal with Claude Code
 leads there, only Copy.
 
 ## Acceptance
-- [ ] Settled with Michael first: whether the button names its target, and whether it replaces "To herdr".
+- [ ] Settled first: whether the button names its target, and whether it replaces "To herdr".
 - [ ] The target is the last window in front that was not mumblr, and it is still there.
 - [ ] The text goes over as a paste, the clipboard is afterwards what it was before, and nothing presses
       Enter.
@@ -22,7 +22,7 @@ leads there, only Copy.
 - [ ] README no longer lists faked keystrokes as something mumblr does not do.
 
 ## Decisions
-- Michael brought it up in December 2026 and put the herdr button first.
+- It came up in December 2026, and the herdr button was put first.
 - 2026-12-30: herdr is enough for him for now. Looked into, not to be built until he asks.
 - 2026-12-30: he sees it as a larger feature of its own, for the people who do not use herdr, and wants it at
   the back of the list.

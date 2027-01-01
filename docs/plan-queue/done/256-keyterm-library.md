@@ -19,7 +19,7 @@ below goes into the library.
 
 ## Decisions
 - No switch and no second list. It costs nothing beside the keyterms, and there is nothing to decide.
-- No lists per workspace. Michael starts mumblr from the taskbar, and with this size one list is enough for everything.
+- No lists per workspace. Started from the taskbar there is none, and with this size one list is enough for everything.
 - A term that is refused as a keyterm is not put into the library, although that takes brackets and more than five
   words: Batch does not, and a list that depends on the mode is hard to explain.
 

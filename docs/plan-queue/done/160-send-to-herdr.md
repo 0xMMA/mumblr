@@ -27,7 +27,7 @@ button, and the button exists only to save the copy-paste.
 - [x] README and `RELEASE_NOTES.md` describe the button.
 
 ## Decisions
-- Michael: the cheap version first - one button, no confirmation, into the active pane, provided herdr is
+- The cheap version first - one button, no confirmation, into the active pane, provided herdr is
   installed. Together with a pin that keeps the window in front, so it can float over the terminal.
 - Every server has a focused pane; what the user sees is the one on the selected machine.
   `herdr machine list --json` says which that is (`selected`, written whenever another one is
@@ -49,7 +49,7 @@ button, and the button exists only to save the copy-paste.
 
 ## Log
 - After the first use: with the text over there, the next key still went to mumblr. The window herdr runs
-  in now comes to the front. Michael had also thought of sending Enter along, as an opt-in on holding the
+  in now comes to the front. Sending Enter along was thought of too, as an opt-in on holding the
   button; with the focus over there it is one key anyway, so that waits until it is missed.
 - A page that stayed full after sending went along with the next message, several times on the first day.
   It is cleared now, unless something was added while the text was on its way.

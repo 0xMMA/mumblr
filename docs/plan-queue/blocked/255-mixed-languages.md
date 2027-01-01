@@ -6,10 +6,10 @@ track: main
 # Follow a language that changes in the middle of a sentence
 
 ## Intent
-Michael mixes German and English in one sentence. Scribe v3 Live has `multilang_mode=true` for that.
+Whoever works in German mixes English into the sentence. Scribe v3 Live has `multilang_mode=true` for that.
 
 ## Acceptance
-- [ ] Settled with Michael first: whether it is wanted at all, after what is measured below.
+- [ ] Settled first: whether it is wanted at all, after what is measured below.
 - [ ] A recording of a real voice that comes out better with it than with German picked.
 - [ ] If so: a switch in the settings, off as shipped, and sent to `scribe_v3_live` only.
 

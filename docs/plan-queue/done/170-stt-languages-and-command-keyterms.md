@@ -21,9 +21,9 @@ cost like twenty.
 - [ ] `dotnet build && dotnet test` green; README and `RELEASE_NOTES.md` say so.
 
 ## Decisions
-- Michael: a picked language means "mostly this one", not "only this one" - an English sentence in
+- A picked language means "mostly this one", not "only this one" - an English sentence in
   a German take may come back English.
-- Michael: auto stays open. The list ships as de/en in every `config.json`, so narrowing auto to it
+- Auto stays open. The list ships as de/en in every `config.json`, so narrowing auto to it
   would hold anyone who never opened the file to two languages.
 - The command clip keeps 100 terms rather than none: a command often names the very term it is
   about ("replace Aspire with ..."), and the head of the list is the user's priority.

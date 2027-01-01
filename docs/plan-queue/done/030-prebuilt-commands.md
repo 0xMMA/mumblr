@@ -31,7 +31,7 @@ A prebuilt command is that string on a button: click, and the text goes straight
 - [ ] `dotnet build && dotnet test` green.
 
 ## Decisions
-- The default entry's text is German. Michael dictates German with English technical terms,
+- The default entry's text is German. The dictations are German with English technical terms,
   and the header prompt already tells Claude to keep the author's language.
 - Same code path as spoken commands, no parallel implementation. Extract the "run this
   command text" step so both callers share it; do not copy the orchestration.
