@@ -11,7 +11,8 @@ Everything the window does, in more detail than the [README](../README.md). What
 - `dictated-<timestamp>.raw.md`, what speech-to-text produced (after the dictionary pass) and nothing
   an LLM wrote
 - `dictated-<timestamp>.missing.json`, when there is something to say about a recording: which part of its text is
-  missing, so that it can be fetched later, that there were no words in it, or that you have marked it as done
+  missing, so that it can be fetched later, that there were no words in it, or that you have marked it as done. It is
+  also there while you are recording
 
 Talk, press stop, record again, let Claude edit the result. The files stay on disk, where any Claude
 Code session can read them by path. Started from the taskbar or the start menu there is no current
@@ -162,7 +163,11 @@ A recording from before mumblr 0.5.1 has no note of what is missing. It is liste
 which may just mean that nothing was said. **Mark as done** takes the amber off, and you can still transcribe it
 later. So does transcribing it, if nothing is heard.
 
-What another mumblr window has open is in the list but cannot be touched from here.
+If mumblr or the computer crashes in the middle of a recording, nobody knows how much of the text had arrived, so all of
+that recording is offered again. What was there already is then in the `.raw.md` twice.
+
+What another mumblr window has open is in the list but cannot be touched from here. mumblr only knows about windows on
+the same computer: in a folder that is synced, leave a recording alone that is running on another one.
 
 ## Editing with Claude
 

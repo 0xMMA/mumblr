@@ -308,6 +308,52 @@ public sealed class RecordingsTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task A_take_that_goes_on_after_a_command_is_noted_from_there()
+    {
+        await OpenAsync();
+        await PressRecordAsync();
+        Say(1);
+        engines.Last!.Commit("Der Anfang.");
+        await SettleAsync();
+
+        viewModel.Composer.Text = "shorter";
+        await viewModel.Composer.SubmitCommand.ExecuteAsync(null);
+        for (var i = 0; i < 100 && engines.Created.Count < 2; i++)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+            await SettleAsync();
+        }
+
+        await SettleAsync();
+        viewModel.IsRecording.ShouldBeTrue();
+        RecordingNote.Read(viewModel.DocumentPath)!.Missing.ShouldHaveSingleItem().From.ShouldBe(Recording.LeastBytes);
+
+        await PressRecordAsync();
+        RecordingNote.Read(viewModel.DocumentPath).ShouldBeNull();
+    }
+
+    [AvaloniaFact]
+    public async Task A_note_that_would_not_go_when_the_take_ended_goes_with_the_window()
+    {
+        await OpenAsync();
+        await PressRecordAsync();
+        Say(1);
+        engines.Last!.TextOnStop = "Alles da.";
+        var note = RecordingNote.PathFor(viewModel.DocumentPath);
+        var held = File.ReadAllText(note);
+        File.Delete(note);
+        Directory.CreateDirectory(note);
+        await PressRecordAsync();
+        Directory.Delete(note);
+        File.WriteAllText(note, held);
+
+        CloseWindow();
+
+        RawOf(viewModel.DocumentPath).ShouldBe("Alles da.");
+        File.Exists(note).ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
     public async Task Words_the_disk_did_not_take_are_not_silence()
     {
         await OpenAsync();
@@ -396,6 +442,93 @@ public sealed class RecordingsTests : IDisposable
         RecordingNote.Read(markdown)!.Missing.ShouldBe([first]);
         list.Rows[0].Status.ShouldStartWith("It did not work yet.");
         list.Rows[0].NeedsSomebody.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task A_note_that_could_not_be_saved_is_saved_with_the_next_chance()
+    {
+        // Or what has come is offered again, and paid for twice.
+        var markdown = Record("20261231-100000", seconds: 3);
+        var note = RecordingNote.PathFor(markdown);
+        var second = new MissingStretch(64000, null, null);
+        new RecordingNote { Missing = [new MissingStretch(0, 32000, null), second] }.Save(markdown);
+        await OpenAsync();
+        var list = await ListAsync();
+        var calls = 0;
+        engines.ClipAnswer = _ =>
+        {
+            if (++calls == 1)
+            {
+                // Nothing can be written beside it under this name.
+                Directory.CreateDirectory(note + ".tmp");
+                return "Der Anfang.";
+            }
+
+            Directory.Delete(note + ".tmp");
+            throw new InvalidOperationException("Kein Netz");
+        };
+
+        await list.TranscribeAgainCommand.ExecuteAsync(list.Rows[0]);
+
+        RawOf(markdown).ShouldBe("Der Anfang.");
+        RecordingNote.Read(markdown)!.Missing.ShouldBe([second]);
+        list.Rows[0].Status.ShouldBe("It did not work yet. Kein Netz.");
+    }
+
+    [AvaloniaFact]
+    public async Task And_if_it_never_can_somebody_is_told_before_they_pay_again()
+    {
+        var markdown = Record("20261231-100000", seconds: 3);
+        new RecordingNote { Missing = [new MissingStretch(0, 32000, null), new MissingStretch(64000, null, null)] }.Save(markdown);
+        await OpenAsync();
+        var list = await ListAsync();
+        engines.ClipAnswer = _ =>
+        {
+            Directory.CreateDirectory(RecordingNote.PathFor(markdown) + ".tmp");
+            return engines.Clips.Count == 1 ? "Der Anfang." : throw new InvalidOperationException("Kein Netz");
+        };
+
+        await list.TranscribeAgainCommand.ExecuteAsync(list.Rows[0]);
+
+        list.Rows[0].Status.ShouldStartWith("The text is in the .raw.md, but the note about it could not be saved");
+        Directory.Delete(RecordingNote.PathFor(markdown) + ".tmp");
+    }
+
+    [AvaloniaFact]
+    public async Task Another_window_was_faster()
+    {
+        var markdown = Record("20261231-100000");
+        await OpenAsync();
+        var list = await ListAsync();
+        var row = list.Rows[0];
+        engines.ClipFailure = new InvalidOperationException("Your ElevenLabs credits are used up");
+        await list.TranscribeAgainCommand.ExecuteAsync(row);
+        row.Status.ShouldBe("It did not work yet. Your ElevenLabs credits are used up.");
+        row.Name.ShouldEndWith("credits are used up");
+
+        // Over there, and nobody has told this list.
+        RawFile.Append(Path.ChangeExtension(markdown, ".raw.md"), "Von nebenan.");
+        engines.Clips.Clear();
+        await list.TranscribeAgainCommand.ExecuteAsync(row);
+
+        engines.Clips.ShouldBeEmpty();
+        row.Status.ShouldBeEmpty();
+        list.Notice.ShouldBeEmpty("nothing was listened to, so nothing was silent");
+    }
+
+    [AvaloniaFact]
+    public async Task An_old_complaint_goes_when_the_text_is_there()
+    {
+        var markdown = Record("20261231-100000");
+        await OpenAsync();
+        var list = await ListAsync();
+        engines.ClipFailure = new InvalidOperationException("Your ElevenLabs credits are used up");
+        await list.TranscribeAgainCommand.ExecuteAsync(list.Rows[0]);
+
+        RawFile.Append(Path.ChangeExtension(markdown, ".raw.md"), "Von nebenan.");
+        await list.RefreshAsync();
+
+        list.Rows[0].Status.ShouldBeEmpty();
     }
 
     [AvaloniaFact]

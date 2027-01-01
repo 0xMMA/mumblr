@@ -226,7 +226,7 @@ public partial class MainViewModel
         }
         catch (Exception)
         {
-            // The disk. That something is missing is on the screen, and that there is no note changes nothing about it.
+            // The disk. The next change writes it again, and the closing window does.
         }
     }
 

@@ -150,7 +150,7 @@ public sealed partial class RecordingsViewModel : ObservableObject
             var result = await Main.FetchAsync(row.Recording.MarkdownPath, () => row.IsWaiting = false);
             row.Problem = result.Problem ?? string.Empty;
             await RefreshAsync();
-            if (result is { Problem: null, Heard: false })
+            if (result.WasSilent)
                 Notice = "No words were heard in what was missing.";
         }
         finally
@@ -240,6 +240,10 @@ public sealed partial class RecordingRow(MainViewModel main, Recording recording
         {
             recording = value;
 
+            // Another window may have had more luck with it.
+            if (value.Missing.Count == 0)
+                Problem = string.Empty;
+
             // All of it is made from this.
             OnPropertyChanged(string.Empty);
         }
@@ -300,7 +304,7 @@ public sealed partial class RecordingRow(MainViewModel main, Recording recording
     public bool HasText => Recording.HasText;
 
     /// <summary>For a screen reader, which would read out the name of this class.</summary>
-    public string Name => string.Join(". ", new[] { $"{When}, {Length}", Status, Beginning }.Where(part => part.Length > 0));
+    public string Name => string.Join(". ", new[] { $"{When}, {Length}", Status, Beginning }.Where(part => part.Length > 0).Select(part => part.TrimEnd('.')));
 
     /// <summary>Empty where everything is as it should be: then the words speak for themselves.</summary>
     public string Status
@@ -314,7 +318,7 @@ public sealed partial class RecordingRow(MainViewModel main, Recording recording
             if (IsWorking || (IsOurs && IsMissing && main.IsTranscribingAgain))
                 return "Transcribing it once more. A long one takes a while.";
             if (Problem.Length > 0)
-                return Recording.Missing.Count > 0 ? $"It did not work yet. {Problem}" : Problem;
+                return Problem;
 
             return Recording.State switch
             {

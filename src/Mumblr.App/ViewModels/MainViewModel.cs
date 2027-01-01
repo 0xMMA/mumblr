@@ -1972,6 +1972,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         if (machine.State == SessionState.Recording)
         {
+            // A take that begins now has nobody to end it, and would be noted as missing.
+            if (isClosing)
+                return;
+
             // Stop was pressed while channel 1 was being paused for this command, so it never
             // reached the machine. Finish it here rather than resuming a recording the user ended.
             if (stopRequested)
@@ -3263,6 +3267,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (activeCommand is null)
             Try(PutBackNow);
         Try(Flush);
+
+        // Again: a note that could not be deleted when the take ended would say for good that its text is missing.
+        Try(() => NoteWhatIsMissing());
         DiscardEmptyPage();
         Dispose();
 

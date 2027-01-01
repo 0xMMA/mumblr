@@ -12,8 +12,8 @@ using Mumblr.Core.Stt;
 namespace Mumblr.App.ViewModels;
 
 /// <param name="Problem">What went wrong, or null.</param>
-/// <param name="Heard">There were words in it.</param>
-internal sealed record FetchResult(string? Problem, bool Heard = false);
+/// <param name="WasSilent">It was transcribed, and there was not a word in it.</param>
+internal sealed record FetchResult(string? Problem, bool WasSilent = false);
 
 /// <summary>What the list of recordings needs from the window it belongs to: the key, the page and the clipboard.</summary>
 public sealed partial class MainViewModel
@@ -91,7 +91,8 @@ public sealed partial class MainViewModel
         fetching++;
         var itsTurn = false;
         string? problem = null;
-        var heard = false;
+        string? unsaved = null;
+        var (transcribed, heard) = (false, false);
         try
         {
             await oneAtATime.WaitAsync(rescueCancellation.Token);
@@ -122,13 +123,26 @@ public sealed partial class MainViewModel
                     }
 
                     missing.Remove(stretch);
+                    transcribed = true;
                 }
                 catch (Exception ex) when (!rescueCancellation.IsCancellationRequested)
                 {
-                    problem ??= Short(ex.Message);
+                    problem ??= $"It did not work yet. {Short(ex.Message)}";
                     continue;
                 }
 
+                unsaved = await SaveAsync();
+            }
+
+            if (unsaved is not null)
+                unsaved = await SaveAsync();
+
+            // Before anything else that went wrong: whoever tries again pays for it twice.
+            if (unsaved is not null)
+                problem = $"The text is in the .raw.md, but the note about it could not be saved, so it is still listed as missing. {unsaved}";
+
+            async Task<string?> SaveAsync()
+            {
                 try
                 {
                     await Task.Run(() => new RecordingNote
@@ -137,17 +151,17 @@ public sealed partial class MainViewModel
                         NoWords = missing.Count == 0 && !File.Exists(recording.RawPath),
                         Done = missing.Count > 0 && note is { Done: true },
                     }.Save(markdownPath));
+                    return null;
                 }
                 catch (Exception ex)
                 {
-                    // The next one writes it again. After the last one it is offered once more, and somebody should know why.
-                    problem ??= $"The text has come, but not that it is there: {Short(ex.Message)}";
+                    return Short(ex.Message);
                 }
             }
         }
         catch (Exception ex)
         {
-            problem = rescueCancellation.IsCancellationRequested ? "The window was closed." : Short(ex.Message);
+            problem = rescueCancellation.IsCancellationRequested ? "The window was closed." : $"It did not work yet. {Short(ex.Message)}";
         }
         finally
         {
@@ -158,7 +172,7 @@ public sealed partial class MainViewModel
 
         if (!IsFetching && StatusMessage == WaitForTheText)
             ClearCommandWarning();
-        return new(problem, heard);
+        return new(problem, WasSilent: problem is null && transcribed && !heard);
     }
 
     /// <summary>At the end of the page, where it is in nobody's way. False while somebody is writing there.</summary>

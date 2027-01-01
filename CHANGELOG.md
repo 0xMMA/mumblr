@@ -20,7 +20,8 @@ release.
   its text stands out and can be transcribed from there, also when its window has long been closed and your credits are
   only back next month. mumblr tells you at the start when something is missing. Any recording can be played, copied or
   put on the page from there.
-- A window that is closed in the middle of a recording no longer keeps to itself that the text did not come.
+- A window that is closed in the middle of a recording, or crashes, no longer keeps to itself that the text did not come:
+  it is in that list.
 - **No empty files left behind.** A window you close on an empty page takes its empty `.md` with it, and so does an
   update. The audio and the `.raw.md` stay. What is lying there already stays as well for now.
 - A full disk no longer takes the text with the audio, and the audio file is whole up to the last seconds even if
