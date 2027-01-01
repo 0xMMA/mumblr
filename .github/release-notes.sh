@@ -30,7 +30,7 @@ cat <<END
 
 ### Download
 
-- **Setup.exe** installs mumblr for your user and puts it on your \`PATH\`. Open a new terminal afterwards.
+- **Setup.exe** installs mumblr for your user and puts it on your \`PATH\`. Open a new terminal afterwards, and start herdr again if you use it.
 - **Portable.zip** runs from wherever you unzip it. Put \`current\\bin\` in there on your \`PATH\` yourself.
 
 New here? The [setup]($repository#install) takes an ElevenLabs key and Claude Code.

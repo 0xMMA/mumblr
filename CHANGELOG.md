@@ -14,8 +14,9 @@ release.
 - **`mumblr .` writes into the folder you are in.** That is what it was always said to do, but an installed mumblr never
   learned which folder that was and put everything into `mumblr` in your documents. If you would rather have it there,
   start it from the taskbar or the start menu.
-- Open a new terminal after the update. In an old one the commands are silent, and `mumblr .` is as it was. If
-  you use the portable version, put `current\bin` on your `PATH` instead of the folder above it.
+- Open a new terminal after the update. In an old one the commands are silent, and `mumblr .` is as it was. With herdr a
+  new pane is not enough, it has to be [started again](https://github.com/0xMMA/mumblr/blob/main/docs/settings.md#path).
+  If you use the portable version, put `current\bin` on your `PATH` instead of the folder above it.
 
 ## 0.5.1
 

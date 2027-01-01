@@ -29,7 +29,8 @@ and it is the one to write it down. For that it needs a command that explains it
 ## Log
 - PATH pointed to Velopack's stub. It starts `Update.exe` and ends, so neither text nor exit code ever came back from
   there. PATH now has `current\bin`; the installer and the next update put it in the place of the old entry. A terminal
-  from before the update still has the old one: the commands do their work there and say nothing.
+  from before the update still has the old one: the commands do their work there and say nothing. The same goes for every
+  pane of a herdr that was running before, new ones included, which came out in the first test of the beta on Windows.
 - The stub also lost the folder: it goes through `Update.exe`, which starts mumblr in its own. So `mumblr .` of an
   installed mumblr had always written to the documents, and nobody had noticed. It writes where it is told to now.
 - The first change of PATH for everybody: what is in there as a variable stays one, which it did not before.

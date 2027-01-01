@@ -174,6 +174,8 @@ lines verbatim.
   `herdr machine list --json` - not in herdr's documentation, only in its output. No `selected`, no guess.
 - **`herdr pane send-text` writes bytes, not a paste.** A `\r` in them is Enter. `HerdrPaste` strips every
   control character and puts the paste markers on; nothing goes to a pane around it.
+- **A new pane in herdr has the environment of herdr's server,** not of the terminal it is looked at from. After a
+  change of `PATH` or of the API key the server has to be started again.
 - **Enter for a pane is a call of its own** (`send-keys`), after the paste. Sent right behind it, it arrived
   20 times out of 20 with Claude Code, 30,000 characters included. It goes only to an agent, and to none that is
   `blocked` - but herdr does not call every dialog that: Claude Code's one-time ones can read as `done`.
