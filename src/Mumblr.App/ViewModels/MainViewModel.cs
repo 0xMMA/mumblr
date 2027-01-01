@@ -134,9 +134,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         set
         {
             commandStarting = value;
+            RefreshPause();
             OnPropertyChanged(nameof(CanToggleHotkeys));
             ToggleHotkeysCommand.NotifyCanExecuteChanged();
         }
+    }
+
+    private void RefreshPause()
+    {
+        OnPropertyChanged(nameof(IsListening));
+        RefreshLoss();
     }
 
     /// <summary>
@@ -403,7 +410,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         $"What the microphone hears: {SelectedDevice?.Name ?? "none"}\nFlat while you talk means it is the wrong one.";
 
     /// <summary>A take is running and the microphone is open.</summary>
-    public bool IsListening => IsRecording && !stopRequested;
+    public bool IsListening => IsRecording && !stopRequested && !IsPausing;
+
+    /// <summary>The microphone is closed for a command that waits for the last words, or has been called off while it did.</summary>
+    private bool IsPausing => commandStarting && !capture.IsCapturing;
 
     /// <summary>The user is speaking a command: still their voice, so still their colour.</summary>
     public bool IsSpeakingCommand => activeCommand is { IsListening: true };
@@ -527,6 +537,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ? string.Empty
         : !IsRecording
             ? "Press Record and think out loud."
+            : IsPausing
+                ? "Paused for a moment."
             : SessionIsLost
                 ? "Recording, without the text for now."
             : SelectedSttMode == SttMode.Realtime
@@ -1062,9 +1074,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (IsTranscribingAgain || ShowsLoss)
         {
             UpdateActivity = UpdateActivity.None;
-            Inform(IsTranscribingAgain
-                ? "Not updated: a recording is being transcribed again. Update when its text is there."
-                : "Not updated: a recording has no text yet. Transcribe it again or dismiss the notice, then update.", isAMiss: true);
+            WarnAboutCommand(IsTranscribingAgain
+                ? "A recording is being transcribed again. Update when its text is there."
+                : "A recording has no text yet. Transcribe it again or dismiss the notice, then update.");
             return;
         }
 
@@ -1120,10 +1132,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     // ---------------------------------------------------------------- channel 1
 
+    /// <summary>A double click is one press. Nobody has said anything by then, so there is nothing to stop.</summary>
+    internal TimeSpan DoubleClick { get; set; } = TimeSpan.FromMilliseconds(400);
+
     /// <summary>Both at once: the first press is still connecting when the second one stops it again.</summary>
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task ToggleRecordingAsync()
     {
+        if (recordingStart is not null && take.Elapsed < DoubleClick)
+            return;
+
         if (machine.State == SessionState.Recording)
             await StopRecordingAsync();
         else
@@ -1568,6 +1586,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 capture.Stop();
                 Level = 0;
+                RefreshPause();
             }
 
             if (recordingStart is { } starting)
@@ -1911,6 +1930,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 commandClip = null;
             }
 
+            RefreshPause();
             if (!commandStarting)
             {
                 await AbandonCommandAsync(entry);

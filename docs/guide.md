@@ -135,7 +135,7 @@ After the recording the notice has two buttons:
 
 - **Transcribe again** sends that recording to ElevenLabs once more, with the Batch model, and puts the text in the
   place of whatever had arrived of it. If you have changed that part since, the text goes to the end of the page
-  instead, and the card says that the part is there twice. It is a step like any edit and can be undone. If it
+  instead, and the card tells you to look for a part that is there twice. It is a step like any edit and can be undone. If it
   does not work yet, try again later.
 - **Open folder** shows the audio file, to keep it or to have it transcribed somewhere else. A program that says the
   file is in use means this window: close it first.

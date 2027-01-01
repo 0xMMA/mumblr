@@ -291,7 +291,7 @@ public class RealtimeSttProtocolTests
         var token = TestContext.Current.CancellationToken;
 
         await engine.StartAsync(Options(server.BaseUrl), token);
-        (await failed.Task.WaitAsync(TimeSpan.FromSeconds(10), token)).ShouldNotBeNull();
+        (await failed.Task.WaitAsync(TimeSpan.FromSeconds(10), token)).Message.ShouldBe("The connection to ElevenLabs is gone");
     }
 
     [Fact]
@@ -388,6 +388,55 @@ public class RealtimeSttProtocolTests
         await engine.StopAsync(token);
 
         committed.ShouldBe(["vor der Pause", "und danach"]);
+    }
+
+    private static string Partial(string text) => $$"""{"message_type":"partial_transcript","text":"{{text}}"}""";
+
+    /// <summary>
+    /// Ten seconds of connecting hold several sentences, and the server answers with one segment for each. The
+    /// second one was taken for the last, and the rest was gone without a word.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task Everything_that_was_said_while_connecting_is_waited_for(bool isBehind, bool alreadySent)
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var server = await FakeElevenLabsServer.StartAsync();
+        server.RealtimeReplies = [];
+        server.CommitReplies = [Committed("Eins."), Committed("Zwei."), Partial("Dr"), Partial("Drei"), Partial("Drei."), Committed("Drei."), Committed("Vier.")];
+        server.CommitPause = TimeSpan.FromMilliseconds(120);
+
+        // Nothing has piled up that this side knows of, but the answer is late.
+        server.ThinksFor = TimeSpan.FromMilliseconds(isBehind ? 0 : 700);
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key") { QuietMeansDone = TimeSpan.FromMilliseconds(350) };
+        var committed = new List<string>();
+        engine.SegmentCommitted += committed.Add;
+
+        await engine.PushAudioAsync(new byte[isBehind ? 2 * PcmFormat.BytesPerSecond : 3200], token);
+        await engine.StartAsync(Options(server.BaseUrl), token);
+        if (alreadySent)
+            await engine.PushAudioAsync(new byte[3200], token);
+        await engine.StopAsync(token).WaitAsync(TimeSpan.FromSeconds(10), token);
+
+        committed.ShouldBe(["Eins.", "Zwei.", "Drei.", "Vier."]);
+    }
+
+    [Fact]
+    public async Task And_no_longer_than_it_took_to_say_it()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var server = await FakeElevenLabsServer.StartAsync();
+        server.RealtimeReplies = [];
+        server.CommitReplies = [Committed("vor der Pause"), Committed("und danach")];
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key") { QuietMeansDone = TimeSpan.FromMinutes(1) };
+
+        await engine.PushAudioAsync(new byte[PcmFormat.BytesPerSecond], token);
+        await engine.StartAsync(Options(server.BaseUrl), token);
+        await engine.PushAudioAsync(new byte[3200], token);
+        await Task.Delay(1100, token);
+        await engine.StopAsync(token).WaitAsync(TimeSpan.FromSeconds(10), token);
     }
 
     [Theory]

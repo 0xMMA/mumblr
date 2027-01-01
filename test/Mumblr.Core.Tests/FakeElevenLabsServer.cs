@@ -58,6 +58,11 @@ public sealed class FakeElevenLabsServer : IAsyncDisposable
     /// </summary>
     public List<string> CommitReplies { get; set; } = ["""{"message_type":"committed_transcript","text":""}"""];
 
+    /// <summary>Before the first of them, and between one and the next.</summary>
+    public TimeSpan ThinksFor { get; set; }
+
+    public TimeSpan CommitPause { get; set; } = TimeSpan.FromMilliseconds(10);
+
     /// <summary>Ends the session as soon as it has sent what it has to say to the commit.</summary>
     public bool EndsAtCommit { get; set; }
 
@@ -146,11 +151,12 @@ public sealed class FakeElevenLabsServer : IAsyncDisposable
 
                 if (current.RealtimeMessages[^1].GetProperty("commit").GetBoolean())
                 {
+                    await Task.Delay(current.ThinksFor);
                     foreach (var reply in current.CommitReplies)
                     {
                         await Send(socket, reply);
                         if (!current.EndsAtCommit)
-                            await Task.Delay(10);
+                            await Task.Delay(current.CommitPause);
                     }
 
                     if (current.EndsAtCommit)

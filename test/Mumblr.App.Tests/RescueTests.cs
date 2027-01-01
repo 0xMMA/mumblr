@@ -53,6 +53,7 @@ public sealed class RescueTests : IDisposable
             skills: new FakeSkills(), fileWatcherFactory: (_, _, _) => new NoWatcher(), herdr: herdr)
         {
             ShowHerdr = _ => true,
+            DoubleClick = TimeSpan.Zero,
             ShowInFolder = path =>
             {
                 shown.Add(path);
@@ -835,7 +836,24 @@ public sealed class RescueTests : IDisposable
 
         engines.ClipText = "Der Anfang und das Ende.";
         await TranscribeAgainAsync();
-        viewModel.CurrentEdit!.Headline.ShouldContain("still there");
+        viewModel.CurrentEdit!.Headline.ShouldContain("there twice");
+    }
+
+    [AvaloniaFact]
+    public async Task On_a_cleared_page_nothing_is_there_twice()
+    {
+        await OpenAsync();
+        await PressRecordAsync();
+        await SayAsync(1);
+        engines.Last!.Commit("Der Anfang");
+        await RunOutOfCreditsAsync();
+        await PressRecordAsync();
+        window!.Text = string.Empty;
+
+        engines.ClipText = "Der Anfang und das Ende.";
+        await TranscribeAgainAsync();
+        window.Text.ShouldBe("Der Anfang und das Ende.");
+        viewModel.CurrentEdit!.Headline.ShouldBe("Your recording is on the page.");
     }
 
     [AvaloniaFact]

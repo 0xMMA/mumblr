@@ -41,13 +41,29 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
 
     private TimeSpan connecting;
 
+    /// <summary>A second of audio, in bytes. In less than that nobody pauses twice.</summary>
+    private const int Backlog = Audio.PcmFormat.BytesPerSecond;
+
+    /// <summary>
+    /// What was said while connecting goes over in one piece, and the server takes its time with it. Never longer
+    /// than it took to say: measured, 30 s of it are done in about one.
+    /// </summary>
+    private long caughtUpAt;
+
     /// <summary>The server answers the stop, if only with an error, so silence means that the end is missing.</summary>
     internal TimeSpan AnswerWithin { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>What was said just before the stop has to be gone by then, and what has piled up before it.</summary>
     internal TimeSpan SendWithin { get; set; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// With a backlog in front of the stop there are as many segments as pauses in it, and no telling which one is
+    /// the last. Measured: something comes at least every 200 ms until they are through.
+    /// </summary>
+    internal TimeSpan QuietMeansDone { get; set; } = TimeSpan.FromSeconds(1);
+
     private const string EndIsMissing = "The last words did not arrive";
+    private const string LineIsGone = "The connection to ElevenLabs is gone";
 
     /// <summary>
     /// How long after the stop a second segment may still come. The answer takes the way there and back and up
@@ -99,6 +115,9 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
             var startedAt = Stopwatch.GetTimestamp();
             await ws.ConnectAsync(uri, cancelled.Token).ConfigureAwait(false);
             connecting = Stopwatch.GetElapsedTime(startedAt);
+            lock (pendingGate)
+                caughtUpAt = pending.Length < Backlog ? 0
+                    : Stopwatch.GetTimestamp() + (pending.Length * Stopwatch.Frequency / Audio.PcmFormat.BytesPerSecond);
 
             // Published first and asked second: a stop in between finds the socket or is found here.
             socket = ws;
@@ -174,7 +193,12 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
         if (ws is null)
             return;
 
-        var last = lastWords = new LastWords();
+        bool isBehind;
+        lock (pendingGate)
+            isBehind = pending.Length >= Backlog || Stopwatch.GetTimestamp() < caughtUpAt;
+
+        // An answer that takes longer than it should has something in front of it, too.
+        var last = lastWords = new LastWords(isBehind, ListenAfterTheStop);
 
         try
         {
@@ -208,7 +232,11 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
                 if (await ArrivesAsync(last.First, AnswerWithin, cancellationToken).ConfigureAwait(false))
                 {
                     var rest = ListenAfterTheStop - Stopwatch.GetElapsedTime(stoppedAt);
-                    await ArrivesAsync(last.All, ListenFor ?? (rest > ListenBehindTheFirst ? rest : ListenBehindTheFirst), cancellationToken).ConfigureAwait(false);
+                    if (!last.IsBehind)
+                        await ArrivesAsync(last.All, ListenFor ?? (rest > ListenBehindTheFirst ? rest : ListenBehindTheFirst), cancellationToken).ConfigureAwait(false);
+                    else
+                        while (!last.All.IsCompleted && last.Quiet < QuietMeansDone && !cancellationToken.IsCancellationRequested)
+                            await ArrivesAsync(last.All, QuietMeansDone - last.Quiet, cancellationToken).ConfigureAwait(false);
                 }
                 else if (!cancellationToken.IsCancellationRequested)
                 {
@@ -288,8 +316,15 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
         if (ws.State != WebSocketState.Open)
             return;
 
-        await ws.SendAsync(Encoding.UTF8.GetBytes(payload), WebSocketMessageType.Text, endOfMessage: true, cancellationToken)
-            .ConfigureAwait(false);
+        try
+        {
+            await ws.SendAsync(Encoding.UTF8.GetBytes(payload), WebSocketMessageType.Text, endOfMessage: true, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new IOException(LineIsGone, ex);
+        }
     }
 
     private async Task ReceiveLoopAsync(ClientWebSocket ws, CancellationToken cancellationToken)
@@ -324,8 +359,9 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
         }
         catch (Exception ex)
         {
+            // What .NET has to say about it is "Aborted".
             if (!IsComplete)
-                Fail(ex);
+                Fail(new IOException(LineIsGone, ex));
         }
         finally
         {
@@ -348,6 +384,7 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
         switch (message.Type)
         {
             case "partial_transcript":
+                lastWords?.IsStillAtIt();
                 if (message.Text is { Length: > 0 })
                     PartialTranscript?.Invoke(message.Text);
                 break;
@@ -374,8 +411,19 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
     /// say. A pause just before the stop makes it commit on its own as well, and that one arrives first: taken
     /// for the answer, it would cut off what was said after the pause.
     /// </summary>
-    private sealed class LastWords
+    private sealed class LastWords(bool isBehind, TimeSpan inTime)
     {
+        private readonly long since = Stopwatch.GetTimestamp();
+        private long heardAt = Stopwatch.GetTimestamp();
+        private volatile bool isBehind = isBehind;
+
+        /// <summary>More than the two may come, so the second one is not the end. Certain once the first is there.</summary>
+        public bool IsBehind => isBehind;
+
+        public TimeSpan Quiet => Stopwatch.GetElapsedTime(Interlocked.Read(ref heardAt));
+
+        public void IsStillAtIt() => Interlocked.Exchange(ref heardAt, Stopwatch.GetTimestamp());
+
         private readonly TaskCompletionSource first = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource all = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -386,7 +434,12 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
 
         public void Heard(string? text)
         {
-            if (string.IsNullOrWhiteSpace(text) || !first.TrySetResult())
+            IsStillAtIt();
+            if (!first.Task.IsCompleted && Stopwatch.GetElapsedTime(since) > inTime)
+                isBehind = true;
+
+            // An empty one is the answer itself, whatever was in front of it.
+            if (string.IsNullOrWhiteSpace(text) || (!first.TrySetResult() && !isBehind))
                 NoMore();
         }
 

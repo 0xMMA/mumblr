@@ -91,6 +91,7 @@ public sealed class MainViewModelTests : IDisposable
         {
             // The real one would pull a herdr of whoever runs the tests to the front.
             ShowHerdr = _ => ++herdrShown > 0,
+            DoubleClick = TimeSpan.Zero,
         };
         viewModel.Initialize();
         return viewModel;
@@ -2561,6 +2562,55 @@ public sealed class MainViewModelTests : IDisposable
         engines.Created.ElementAt(1).Stopped.ShouldBeTrue();
         viewModel.ReleaseCommandButton();
         await PumpAsync();
+    }
+
+    [AvaloniaFact]
+    public async Task A_double_click_is_one_press()
+    {
+        var viewModel = CreateViewModel();
+        viewModel.DoubleClick = TimeSpan.FromMinutes(1);
+        var connecting = new TaskCompletionSource();
+        engines.NextStart = connecting;
+
+        var first = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        connecting.SetResult();
+        await first;
+        viewModel.IsListening.ShouldBeTrue();
+
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        viewModel.IsRecording.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task A_command_called_off_while_it_connects_does_not_say_that_it_listens()
+    {
+        var viewModel = CreateViewModel();
+        var connecting = new TaskCompletionSource();
+        engines.NextStart = connecting;
+        var starting = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        viewModel.PageHint.ShouldStartWith("Listening");
+        var heard = new List<bool>();
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(viewModel.IsListening))
+                heard.Add(viewModel.IsListening);
+        };
+
+        var running = TypeCommandAsync();
+        heard[^1].ShouldBeFalse();
+        await viewModel.CancelEditCommand.ExecuteAsync(null);
+        capture.IsCapturing.ShouldBeFalse();
+        heard[^1].ShouldBeFalse();
+        viewModel.PageHint.ShouldBe("Paused for a moment.");
+
+        connecting.SetResult();
+        await starting;
+        await running;
+        await PumpAsync();
+        capture.IsCapturing.ShouldBeTrue();
+        heard[^1].ShouldBeTrue();
+        viewModel.PageHint.ShouldStartWith("Listening");
     }
 
     [AvaloniaFact]

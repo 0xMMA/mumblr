@@ -355,7 +355,7 @@ public partial class MainViewModel
 
         var before = editor.Text;
         var text = before;
-        var isThereTwice = false;
+        var mayBeThereTwice = false;
         foreach (var spoken in found)
         {
             var at = lost.IndexOf(spoken);
@@ -365,7 +365,8 @@ public partial class MainViewModel
                 var earlier = lost.Take(at).ToList();
                 var later = lost.Skip(at + 1).ToList();
 
-                isThereTwice |= spoken.Page.Written.Length > 0 && !spoken.Page.IsIn(text);
+                // Not on a page that has been cleared since.
+                mayBeThereTwice |= spoken.Page.Written.Length > 0 && !spoken.Page.IsIn(text) && !string.IsNullOrWhiteSpace(text);
                 text = spoken.Page.Put(text, words, " ", earlier.Select(e => e.Page), later.Select(l => l.Page));
                 try
                 {
@@ -393,8 +394,8 @@ public partial class MainViewModel
         {
             CommandText = "Transcribe again",
             Status = CommandStatus.Succeeded,
-            Response = isThereTwice
-                ? "Your recording is at the end of the page. The part that had arrived was changed since, so it is still there, too."
+            Response = mayBeThereTwice
+                ? "Your recording is at the end of the page. What had arrived of it was changed since, so look for a part that is there twice."
                 : "Your recording is on the page.",
         };
         Stand(entry, before, text);
