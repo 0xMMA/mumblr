@@ -30,4 +30,5 @@ and it is the one to write it down. For that it needs a command that explains it
 - PATH pointed to Velopack's stub. It starts `Update.exe` and ends, so neither text nor exit code ever came back from
   there. PATH now has `current\bin`; the installer and the next update put it in the place of the old entry. A terminal
   from before the update still has the old one: the commands do their work there and say nothing.
-- Twelve of them at once took each other's words back until they waited for each other (`ConfigStore.Change`).
+- An agent runs several at once. They wait for each other (`ConfigStore.Change`), or the last one would write its own
+  copy over what the others have added.
