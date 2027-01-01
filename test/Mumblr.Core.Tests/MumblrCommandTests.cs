@@ -136,6 +136,18 @@ public sealed class MumblrCommandTests : IDisposable
     }
 
     [Fact]
+    public void One_that_begins_on_a_line_of_its_own_is_no_mistake()
+    {
+        Run("keyterms", "add", "\nVallaki\nKrezk\n").ShouldBe(MumblrCommand.Done);
+        Complaint.ShouldBeEmpty();
+        Saved.Keyterms.ShouldBe(["Aspire", "herdr", "Vallaki", "Krezk"]);
+
+        Run("keyterms", "remove", "\nVallaki\nKrezk\n").ShouldBe(MumblrCommand.Done);
+        Complaint.ShouldBeEmpty();
+        Saved.Keyterms.ShouldBe(["Aspire", "herdr"]);
+    }
+
+    [Fact]
     public void Or_at_the_top_in_the_order_they_were_said()
     {
         Run("keyterms", "add", "--top", "Vallaki", "HERDR", "Krezk", "vallaki").ShouldBe(MumblrCommand.Done);

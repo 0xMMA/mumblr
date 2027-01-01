@@ -152,6 +152,11 @@ public class ProgramTests
             key.DeleteValue("Path");
             PathRegistration.Apply(key, path => PathRegistration.WithEntry(path, Bin, Stub)).ShouldBeTrue();
             key.GetValue("Path").ShouldBe(Bin);
+
+            // And with one that is no text.
+            key.SetValue("Path", 1, Microsoft.Win32.RegistryValueKind.DWord);
+            PathRegistration.Apply(key, path => PathRegistration.WithEntry(path, Bin, Stub)).ShouldBeFalse();
+            key.GetValue("Path").ShouldBe(1);
         }
         finally
         {

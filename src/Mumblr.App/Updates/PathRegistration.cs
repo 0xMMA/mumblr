@@ -108,8 +108,11 @@ internal static partial class PathRegistration
     internal static bool Apply(RegistryKey environment, Func<string?, string?> change)
     {
         const string name = "Path";
-        var path = environment.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-        if (change(path) is not { } updated)
+        var value = environment.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        var path = value as string;
+
+        // Something that is there and no text is not ours to replace.
+        if (value is not null && path is null || change(path) is not { } updated)
             return false;
 
         environment.SetValue(name, updated, path is null ? RegistryValueKind.ExpandString : environment.GetValueKind(name));

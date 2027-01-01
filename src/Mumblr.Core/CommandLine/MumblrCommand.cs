@@ -69,11 +69,13 @@ public static class MumblrCommand
     {
         var options = args.Where(arg => arg.StartsWith('-')).ToList();
 
-        // Somebody who has a list passes it on as it is, all of it in one pair of quotes.
+        // Somebody who has a list passes it on as it is, all of it in one pair of quotes. Its empty lines are nothing that
+        // was asked for; nothing but an empty one is, and gets refused.
         var terms = args.Skip(1).Except(options)
             .SelectMany(arg => arg.Split(['\r', '\n', '\t'])).Select(term => term.Trim())
-            .Where((term, i) => term.Length > 0 || i == 0)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (terms.Count > 1)
+            terms.Remove("");
         var toTheTop = options.Remove("--top");
 
         return (args.FirstOrDefault()?.ToLowerInvariant(), terms.Count, options.Count) switch
