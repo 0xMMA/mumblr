@@ -60,6 +60,24 @@ settings.</sub>
 - **Keep it at hand.** The pin holds the window in front of all others. [Zen mode](docs/guide.md#zen-mode) makes
   it one row with the two buttons you need, and if you like, that one click sends your words off, too.
 
+## Teach it your words
+
+Speech-to-text has never heard of your project. Write down the names and terms you say, and mumblr has ElevenLabs
+listen for them: libraries, products, colleagues, the villains of your campaign.
+
+| You say | Without the list | With it |
+|---|---|---|
+| Velopack | Velapack | **Velopack** |
+| NSubstitute | n-substitute | **NSubstitute** |
+| Scriban | Scriben | **Scriban** |
+
+<sub>One sentence, read by a synthetic voice three times with the list and three times without.</sub>
+
+It is one list, under **Settings**, **Words** in the `...` menu, one term per line, and you can paste one you have
+somewhere else. What you say most goes to the top. Realtime takes more than 10,000 terms, and there a long list costs no
+more than a short one. For what still comes out wrong there are replacements right below it
+([more](docs/settings.md#the-window)).
+
 ## Install
 
 You need an [ElevenLabs](https://elevenlabs.io) key, which is billed per minute of audio, and
@@ -71,10 +89,12 @@ You need an [ElevenLabs](https://elevenlabs.io) key, which is billed per minute 
    put that folder on your `PATH` yourself.)
 3. Open a **new** terminal, go to the repository you are working in, and start it with `mumblr .`
 4. Pick your microphone at the top of the window, and press **Record**.
+5. Give it [your words](#teach-it-your-words): `...`, **Settings**, **Words**. It is a minute's work and counts for
+   every recording after it.
 
 ## Privacy
 
-Your voice goes to ElevenLabs, which **stores** audio on its standard plans. Do not dictate anything that
+Your voice and your list of words go to ElevenLabs, which **stores** audio on its standard plans. Do not dictate anything that
 must not leave your computer: no credentials, no customer names. Edits run through the Claude Code you
 installed and signed in to. **To herdr** hands the text to the herdr on your computer, which takes it to the
 machine you are connected to there. Besides ElevenLabs, mumblr itself only contacts GitHub, to check for

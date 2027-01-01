@@ -7,7 +7,7 @@ namespace Mumblr.Core.Stt;
 
 /// <summary>
 /// Scribe in one piece: buffers the whole take and sends one POST at stop.
-/// Slower to first text than realtime, but it takes 1000 keyterms.
+/// Slower to first text than realtime.
 /// </summary>
 public sealed class ElevenLabsBatchSttEngine : ISttEngine, IClipTranscriber
 {

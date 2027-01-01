@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Mumblr.Core.Text;
@@ -73,7 +74,15 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
     /// <summary>Whatever keeps coming: a stop ends.</summary>
     internal TimeSpan ListenAtMost { get; set; } = TimeSpan.FromSeconds(30);
 
-    private static readonly JsonSerializerOptions WithoutNulls = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+    /// <summary>
+    /// An umlaut as it is and not as six characters: a long library goes out with every take, and on a slow line the
+    /// end of a short one did not get through behind it.
+    /// </summary>
+    private static readonly JsonSerializerOptions AsSmallAsPossible = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     private const string EndIsMissing = "The last words did not arrive";
     private const string LineIsGone = "The connection to ElevenLabs is gone";
@@ -344,19 +353,12 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
             return;
 
         // One chunk at a time gets here, see sendLock.
-        var payload = JsonSerializer.Serialize(new
-        {
-            message_type = "input_audio_chunk",
-            audio_base_64 = Convert.ToBase64String(pcm16.Span),
-            commit,
-            sample_rate = Audio.PcmFormat.SampleRate,
-            keyterm_library = library,
-        }, WithoutNulls);
+        var payload = Chunk(pcm16.Span, commit, library);
         library = null;
 
         try
         {
-            await ws.SendAsync(Encoding.UTF8.GetBytes(payload), WebSocketMessageType.Text, endOfMessage: true, cancellationToken)
+            await ws.SendAsync(payload, WebSocketMessageType.Text, endOfMessage: true, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -364,6 +366,15 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
             throw new IOException(LineIsGone, ex);
         }
     }
+
+    internal static byte[] Chunk(ReadOnlySpan<byte> pcm16, bool commit, IReadOnlyList<string>? library) => JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        message_type = "input_audio_chunk",
+        audio_base_64 = Convert.ToBase64String(pcm16),
+        commit,
+        sample_rate = Audio.PcmFormat.SampleRate,
+        keyterm_library = library,
+    }, AsSmallAsPossible);
 
     private async Task ReceiveLoopAsync(ClientWebSocket ws, CancellationToken cancellationToken)
     {

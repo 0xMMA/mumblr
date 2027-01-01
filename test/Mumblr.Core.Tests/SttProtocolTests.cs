@@ -281,6 +281,15 @@ public class RealtimeSttProtocolTests
         server.RealtimeMessages.ShouldAllBe(message => !HasLibrary(message));
     }
 
+    [Fact]
+    public void An_umlaut_is_not_six_characters()
+    {
+        // A library of ten thousand terms goes out with every take.
+        var words = System.Text.Encoding.UTF8.GetString(ElevenLabsRealtimeSttEngine.Chunk([], commit: false, ["\u00DCberpr\u00FCfung"]));
+
+        words.ShouldContain("\"\u00DCberpr\u00FCfung\"");
+    }
+
     private static bool HasLibrary(JsonElement message) => message.TryGetProperty("keyterm_library", out _);
 
     [Fact]

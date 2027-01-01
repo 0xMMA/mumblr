@@ -95,11 +95,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     /// </summary>
     private static List<string> Merge(IReadOnlyList<string> was, IReadOnlyList<string> now, IReadOnlyList<string>? file)
     {
-        file = file?.Select(item => item.Trim()).ToList() ?? [];
+        // Sets, because a list of keyterms can have ten thousand of them.
+        var theirs = file?.Select(item => item.Trim()).ToList() ?? [];
+        var (inFile, before, here) = (theirs.ToHashSet(), was.ToHashSet(), now.ToHashSet());
         return
         [
-            .. now.Where(item => file.Contains(item) || !was.Contains(item)),
-            .. file.Where(item => !was.Contains(item) && !now.Contains(item)),
+            .. now.Where(item => inFile.Contains(item) || !before.Contains(item)),
+            .. theirs.Where(item => !before.Contains(item) && !here.Contains(item)),
         ];
     }
 

@@ -149,4 +149,28 @@ public class LiveElevenLabsTests
         failures.ShouldBeEmpty();
         KeytermPlanner.PlanRealtime(terms, SttConfig.DefaultRealtimeModel).Library.Count.ShouldBe(10_000);
     }
+
+    [Fact]
+    public async Task The_library_is_read_and_not_just_ignored()
+    {
+        Assert.SkipUnless(Key() is { Length: > 0 }, $"set {OptIn}=1 to run the live tests");
+
+        // A name for it that ElevenLabs does not know would be accepted without a word, and so would everything in it.
+        var options = new SttSessionOptions { ModelId = SttConfig.DefaultRealtimeModel };
+        using var socket = new ClientWebSocket();
+        socket.Options.SetRequestHeader("xi-api-key", Key()!);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await socket.ConnectAsync(ElevenLabsRequest.BuildRealtimeUri(options, []), limit.Token);
+
+        var chunk = ElevenLabsRealtimeSttEngine.Chunk(Tone(), commit: false, [new string('x', KeytermLimits.Library.MaxTermLength + 1)]);
+        await socket.SendAsync(chunk, WebSocketMessageType.Text, endOfMessage: true, limit.Token);
+
+        var heard = new StringBuilder();
+        var buffer = new byte[16384];
+        while (!heard.ToString().Contains("input_error") && socket.State == WebSocketState.Open)
+            heard.Append(Encoding.UTF8.GetString(buffer, 0, (await socket.ReceiveAsync(buffer, limit.Token)).Count));
+        socket.Abort();
+
+        heard.ToString().ShouldContain("keyterm_library");
+    }
 }
