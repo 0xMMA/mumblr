@@ -14,34 +14,46 @@ namespace Mumblr.App.Updates;
 internal static class PathRegistration
 {
     /// <summary>
-    /// The entry is the stub directory, never <c>current</c>: Velopack replaces <c>current</c> on
-    /// every update, and a PATH entry pointing into it would break the moment one landed.
+    /// The folder of <see cref="ConsoleEntry"/>, and the one of Velopack's stub above it, which was the entry up to
+    /// 0.5.1. Null where nothing is installed: an unzipped portable build has the stub as well, but no hook ever
+    /// runs there.
+    ///
+    /// The entry goes into <c>current</c>, which every update replaces. It is a name and not a folder that is held
+    /// open, and the one after the update has the same.
     /// </summary>
-    public static string? ResolveStubDirectory(string applicationDirectory, Func<string, bool> fileExists)
+    public static (string Command, string Stub)? Resolve(string applicationDirectory, Func<string, bool> fileExists)
     {
-        var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(applicationDirectory));
-        if (string.IsNullOrEmpty(parent))
-            return null;
+        var application = Path.TrimEndingDirectorySeparator(applicationDirectory);
+        var stub = Path.GetDirectoryName(application);
+        var command = Path.Combine(application, ConsoleEntry.Folder);
 
-        return fileExists(Path.Combine(parent, "mumblr.exe")) ? parent : null;
+        return !string.IsNullOrEmpty(stub) && fileExists(Path.Combine(stub, "mumblr.exe")) && fileExists(Path.Combine(command, "mumblr.exe"))
+            ? (command, stub)
+            : null;
     }
 
-    /// <summary>Adds the directory once. Returns the new value, or null when nothing changed.</summary>
-    public static string? WithEntry(string? path, string directory)
+    /// <summary>
+    /// Adds the directory once, in the place of the old one if that is there: the first mumblr on the PATH is the one
+    /// that answers. Returns the new value, or null when nothing changed.
+    /// </summary>
+    public static string? WithEntry(string? path, string directory, string old)
     {
         var entries = Split(path);
-        if (entries.Any(entry => Matches(entry, directory)))
+        var ours = entries.Where(entry => Matches(entry, directory) || Matches(entry, old)).ToList();
+        if (ours.Count == 1 && Matches(ours[0], directory))
             return null;
 
-        entries.Add(directory);
+        var place = ours.Count == 0 ? entries.Count : entries.IndexOf(ours[0]);
+        entries.RemoveAll(ours.Contains);
+        entries.Insert(place, directory);
         return string.Join(';', entries);
     }
 
     /// <summary>Removes every occurrence. Returns the new value, or null when nothing changed.</summary>
-    public static string? WithoutEntry(string? path, string directory)
+    public static string? WithoutEntry(string? path, string directory, string old)
     {
         var entries = Split(path);
-        var kept = entries.Where(entry => !Matches(entry, directory)).ToList();
+        var kept = entries.Where(entry => !Matches(entry, directory) && !Matches(entry, old)).ToList();
 
         return kept.Count == entries.Count ? null : string.Join(';', kept);
     }
@@ -67,7 +79,7 @@ internal static class PathRegistration
         if (!OperatingSystem.IsWindows())
             return;
 
-        Apply(directory => WithEntry(Read(), directory));
+        Apply((command, stub) => WithEntry(Read(), command, stub));
     }
 
     public static void Unregister()
@@ -75,18 +87,17 @@ internal static class PathRegistration
         if (!OperatingSystem.IsWindows())
             return;
 
-        Apply(directory => WithoutEntry(Read(), directory));
+        Apply((command, stub) => WithoutEntry(Read(), command, stub));
     }
 
-    private static void Apply(Func<string, string?> change)
+    private static void Apply(Func<string, string, string?> change)
     {
         try
         {
-            var directory = ResolveStubDirectory(AppContext.BaseDirectory, File.Exists);
-            if (directory is null)
+            if (Resolve(AppContext.BaseDirectory, File.Exists) is not { } installed)
                 return;
 
-            if (change(directory) is { } updated)
+            if (change(installed.Command, installed.Stub) is { } updated)
                 Environment.SetEnvironmentVariable("Path", updated, EnvironmentVariableTarget.User);
         }
         catch (Exception)

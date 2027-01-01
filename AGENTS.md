@@ -211,4 +211,10 @@ lines verbatim.
   `SttSession.Reported` right after the stop. A fake that fails any other way does not show it.
 - **ElevenLabs refuses a tenth connection at once** ("rate_limited"), and a refused session reads as a
   take without words. Two measurements side by side are enough to get there.
+- **`mumblr` in a terminal is `current\bin\mumblr.exe`,** the same dll behind a host for the console (`ConsoleEntry`, and
+  the target `PublishConsoleEntry` that builds it). The `mumblr.exe` beside the dll belongs to the desktop: PowerShell
+  does not wait for it, and Velopack's stub above it starts `Update.exe`, which starts mumblr, and passes on neither
+  output nor exit code. `.github/check-commands.ps1` tries the commands in all four shells, in CI, and nothing but that
+  shows that they work. A batch file in its place would not do: PowerShell hands it `D&D` without quotes.
+- **What is written to a pipe is UTF-8, to a console whatever that is set to.** The help is ASCII for that reason.
 - **Check CLI flags against `claude --help`,** never against memory.

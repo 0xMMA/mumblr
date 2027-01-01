@@ -3,6 +3,17 @@
 What changed for somebody who uses mumblr, newest first. The section of a version is the text of its
 release.
 
+## 0.6.0
+
+- **mumblr answers in the terminal.** `mumblr --help` explains it and its commands, `-?` and `-h` as well. It used to
+  open a window.
+- **Keyterms and replacements can be kept from there:** `mumblr keyterms add "Vallaki"`, and the same with `remove`, or
+  with nothing to list them; `mumblr replacements add "Wallachie" "Vallaki"` for what still comes out wrong. An open
+  window follows by itself. It is made for the agent that gets your dictation and notices that a name is wrong again:
+  [what to tell it](https://github.com/0xMMA/mumblr/blob/main/docs/guide.md#let-your-agent-keep-the-list).
+- Open a new terminal after the update, the commands are silent in an old one. If you use the portable version, put
+  `current\bin` on your `PATH` instead of the folder above it.
+
 ## 0.5.1
 
 - **A dictation outlives speech-to-text.** When your ElevenLabs credits run out or the connection breaks, mumblr

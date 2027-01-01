@@ -80,57 +80,77 @@ public class ProgramTests
     }
 
     [Fact]
-    public void The_path_entry_is_the_stub_directory_not_current()
+    public void The_path_entry_is_the_one_for_the_console()
     {
-        // Velopack replaces `current` on every update, so a PATH entry pointing into it would
-        // break the first time one landed. The stub one level up is what survives.
+        // The stub one level up, which it used to be, says nothing and does not wait.
         var install = Path.Combine(Path.GetTempPath(), "mumblr-install");
-        var current = Path.Combine(install, "current");
+        var bin = Path.Combine(install, "current", "bin");
+        string[] files = [Path.Combine(install, "mumblr.exe"), Path.Combine(bin, "mumblr.exe")];
 
-        PathRegistration.ResolveStubDirectory(current, p => p == Path.Combine(install, "mumblr.exe"))
-            .ShouldBe(install);
+        PathRegistration.Resolve(Path.Combine(install, "current") + Path.DirectorySeparatorChar, files.Contains).ShouldBe((bin, install));
     }
 
     [Fact]
     public void A_layout_without_a_stub_is_left_alone()
     {
-        // An unzipped portable build, or a plain `dotnet run`: nothing to register.
+        // A plain `dotnet run`: nothing to register.
         var somewhere = Path.Combine(Path.GetTempPath(), "somewhere", "bin");
 
-        PathRegistration.ResolveStubDirectory(somewhere, _ => false).ShouldBeNull();
+        PathRegistration.Resolve(somewhere, _ => false).ShouldBeNull();
     }
+
+    private const string Stub = @"C:\Users\dev\AppData\Local\mumblr";
+    private const string Bin = Stub + @"\current\bin";
 
     [Fact]
     public void The_directory_is_added_once_and_only_once()
     {
         const string existing = @"C:\Windows;C:\Windows\System32";
-        const string dir = @"C:\Users\dev\AppData\Local\mumblr";
 
-        var added = PathRegistration.WithEntry(existing, dir);
-        added.ShouldBe($"{existing};{dir}");
+        var added = PathRegistration.WithEntry(existing, Bin, Stub);
+        added.ShouldBe($"{existing};{Bin}");
 
         // Already there, in any casing or with a trailing separator: nothing to do.
-        PathRegistration.WithEntry(added, dir).ShouldBeNull();
-        PathRegistration.WithEntry(added, dir.ToUpperInvariant()).ShouldBeNull();
-        PathRegistration.WithEntry(added, dir + @"\").ShouldBeNull();
+        PathRegistration.WithEntry(added, Bin, Stub).ShouldBeNull();
+        PathRegistration.WithEntry(added, Bin.ToUpperInvariant(), Stub).ShouldBeNull();
+        PathRegistration.WithEntry(added, Bin + @"\", Stub).ShouldBeNull();
+    }
+
+    [Fact]
+    public void An_update_from_before_puts_it_in_the_place_of_the_old_one()
+    {
+        // Behind it, the stub would go on answering.
+        PathRegistration.WithEntry($@"C:\Windows;{Stub}\;C:\Tools", Bin, Stub).ShouldBe($@"C:\Windows;{Bin};C:\Tools");
+
+        // An older mumblr that was installed over this one has added its own again.
+        PathRegistration.WithEntry($@"C:\Windows;{Bin};C:\Tools;{Stub}", Bin, Stub).ShouldBe($@"C:\Windows;{Bin};C:\Tools");
     }
 
     [Fact]
     public void Uninstalling_removes_the_entry_and_leaves_the_rest()
     {
-        const string dir = @"C:\Users\dev\AppData\Local\mumblr";
-        var path = $@"C:\Windows;{dir};C:\Tools";
-
-        PathRegistration.WithoutEntry(path, dir).ShouldBe(@"C:\Windows;C:\Tools");
-        PathRegistration.WithoutEntry(@"C:\Windows;C:\Tools", dir).ShouldBeNull();
+        PathRegistration.WithoutEntry($@"C:\Windows;{Bin};C:\Tools;{Stub}", Bin, Stub).ShouldBe(@"C:\Windows;C:\Tools");
+        PathRegistration.WithoutEntry(@"C:\Windows;C:\Tools", Bin, Stub).ShouldBeNull();
     }
 
     [Fact]
     public void An_empty_or_missing_path_is_not_a_crash()
     {
-        PathRegistration.WithEntry(null, @"C:\mumblr").ShouldBe(@"C:\mumblr");
-        PathRegistration.WithEntry(string.Empty, @"C:\mumblr").ShouldBe(@"C:\mumblr");
-        PathRegistration.WithoutEntry(null, @"C:\mumblr").ShouldBeNull();
+        PathRegistration.WithEntry(null, Bin, Stub).ShouldBe(Bin);
+        PathRegistration.WithEntry(string.Empty, Bin, Stub).ShouldBe(Bin);
+        PathRegistration.WithoutEntry(null, Bin, Stub).ShouldBeNull();
+    }
+
+    [Fact]
+    public void Which_of_the_two_is_running()
+    {
+        var app = Path.Combine(Path.GetTempPath(), "mumblr", "current") + Path.DirectorySeparatorChar;
+
+        ConsoleEntry.IsConsoleEntry(Path.Combine(app, "bin", "mumblr.exe"), app).ShouldBeTrue();
+        ConsoleEntry.IsConsoleEntry(Path.Combine(app, "bin", "mumblr.exe"), Path.Combine(app, "bin", "..") + Path.DirectorySeparatorChar).ShouldBeTrue();
+        ConsoleEntry.IsConsoleEntry(Path.Combine(app, "mumblr.exe"), app).ShouldBeFalse();
+        ConsoleEntry.IsConsoleEntry("/usr/bin/dotnet", app).ShouldBeFalse();
+        ConsoleEntry.IsConsoleEntry(null, app).ShouldBeFalse();
     }
 
     [Fact]

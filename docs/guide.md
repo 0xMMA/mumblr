@@ -223,6 +223,44 @@ skill that wants to run commands or write other files is told to do the part abo
 out the rest. Skills inside the repository you are dictating in are not offered, and there is no
 switch for that: they would let a repo you cloned run its own instructions over what you say.
 
+## In the terminal
+
+`mumblr --help` says what there is. Besides the folder for the window, the two lists under **Settings**, **Words** can be
+kept from there:
+
+```
+mumblr keyterms                                list them
+mumblr keyterms add "Vallaki" "Argynvostholt"  add some; --top puts them before all others
+mumblr keyterms remove "Vallaki"               take some out
+mumblr replacements                            the same for replacements
+mumblr replacements add "Wallachie" "Vallaki"
+mumblr replacements remove "Wallachie"
+```
+
+No window opens for it. One that is open follows by itself, and a change counts from the next recording on. It is 0 when
+everything was done, 1 when something was not, and 2 when the command makes no sense. A folder with the name of a command
+is `mumblr .\keyterms`.
+
+### Let your agent keep the list
+
+Whoever gets your dictation is the first to notice that a name is wrong again. Tell it in the `CLAUDE.md` of the project
+what to do about it, or in the file your agent reads:
+
+```markdown
+Text that begins with "Input from STT:" was dictated, and names in it may have been misheard. If a name from this
+project comes out wrong more than once, run `mumblr keyterms add "<the right spelling>"`. See `mumblr --help`.
+```
+
+Claude Code asks before it runs a command. To let it do this one by itself, add it to the `permissions` in the
+`.claude/settings.json` of the project, for both shells it may use on Windows:
+
+```json
+{ "permissions": { "allow": ["Bash(mumblr keyterms add *)", "PowerShell(mumblr keyterms add *)"] } }
+```
+
+It has to run on the computer mumblr is installed on. An agent at the other end of an SSH connection does not get at the
+list; let it tell you the names, and paste them into the settings.
+
 ## States
 
 Exactly one writer at a time:

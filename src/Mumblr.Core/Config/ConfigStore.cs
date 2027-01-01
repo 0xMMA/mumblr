@@ -176,6 +176,52 @@ public sealed class ConfigStore
     }
 
     /// <summary>
+    /// Read, changed and written in one go, for a command that has no window: several of them at once wait for each
+    /// other, or the last one would take the others back. False when the file cannot be read, and then it is left
+    /// alone. The change says whether there was one.
+    /// </summary>
+    public bool Change(Func<MumblrConfig, bool> change)
+    {
+        using var turn = new Mutex(false, "mumblr-settings");
+        try
+        {
+            turn.WaitOne();
+        }
+        catch (AbandonedMutexException)
+        {
+            // Somebody was killed in the middle of it. The file is whole all the same, see Save.
+        }
+
+        try
+        {
+            for (var left = 20; ; left--)
+            {
+                var loaded = LoadDetailed();
+                if (loaded.Broken)
+                    return false;
+                if (!change(loaded.Config))
+                    return true;
+
+                try
+                {
+                    Save(loaded.Config);
+                    return true;
+                }
+                catch (Exception ex) when (left > 0 && ex is IOException or UnauthorizedAccessException)
+                {
+                    // Every open window reads the file the moment it changes, and Windows does not replace one that
+                    // is being read. By then it may also have changed again, so from the top.
+                    Thread.Sleep(50);
+                }
+            }
+        }
+        finally
+        {
+            turn.ReleaseMutex();
+        }
+    }
+
+    /// <summary>
     /// True when the file holds something other than what this store last read or wrote - which is
     /// the only interesting case for a watcher, since the app's own saves fire the same events.
     /// </summary>

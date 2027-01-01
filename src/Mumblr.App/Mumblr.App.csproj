@@ -41,6 +41,17 @@
     <AvaloniaResource Include="Assets/**" />
   </ItemGroup>
 
+  <!-- What PATH points to, see ConsoleEntry. Built like the mumblr.exe beside the dll, by the same task, only for the
+       console and one folder further down. -->
+  <Target Name="PublishConsoleEntry" AfterTargets="Publish" Condition="'$(AppHostSourcePath)' != ''">
+    <MakeDir Directories="$(PublishDir)bin" />
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                   AppHostDestinationPath="$(PublishDir)bin/$(AssemblyName)$(_NativeExecutableExtension)"
+                   AppBinaryName="../$(AssemblyName)$(TargetExt)"
+                   IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                   WindowsGraphicalUserInterface="false" />
+  </Target>
+
   <!-- The Open Font License asks for its text where the user of the fonts can read it, and inside a dll
        is not that place. -->
   <ItemGroup>

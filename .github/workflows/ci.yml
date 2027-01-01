@@ -40,3 +40,8 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path publish/mumblr.exe)) { throw "mumblr.exe missing from the publish output" }
+          if (-not (Test-Path publish/bin/mumblr.exe)) { throw "bin/mumblr.exe missing from the publish output" }
+
+      - name: Check the commands in every shell
+        shell: pwsh
+        run: .github/check-commands.ps1 publish

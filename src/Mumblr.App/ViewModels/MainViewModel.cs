@@ -389,7 +389,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// assembly version would flatten that to a released-looking 0.1.2. The commit hash after the
     /// "+" is dropped: it belongs in a report, not in a menu.
     /// </summary>
-    public string Version { get; } = ResolveVersion(
+    public string Version => RunningVersion;
+
+    internal static string RunningVersion { get; } = ResolveVersion(
         Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
         Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3));
 

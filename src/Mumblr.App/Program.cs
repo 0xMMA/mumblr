@@ -2,7 +2,10 @@ using System;
 using System.IO;
 using Avalonia;
 using Mumblr.App.Updates;
+using Mumblr.App.ViewModels;
 using Mumblr.App.Views;
+using Mumblr.Core.CommandLine;
+using Mumblr.Core.Config;
 using Velopack;
 
 namespace Mumblr.App;
@@ -16,8 +19,12 @@ internal static class Program
     // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
     // yet and stuff might break.
     [STAThread]
-    public static void Main(string[] args)
+    public static int Main(string[] args)
     {
+        // Typed in a terminal. None of Velopack's hooks comes this way.
+        if (ConsoleEntry.IsThis)
+            return RunCommand(args) ?? ConsoleEntry.OpenWindow(args);
+
         // Velopack has to run first: it handles install/update/uninstall hooks and exits for them.
         // mumblr is a command you type in a repo folder, so installing it has to put it on PATH -
         // Velopack does not, and without it `mumblr .` is not a thing you can run.
@@ -30,10 +37,18 @@ internal static class Program
             .SetAutoApplyOnStartup(false)
             .Run();
 
+        // Past the console entry: a terminal from before the update, or the program itself called by its path.
+        if (RunCommand(args) is { } answer)
+            return answer;
+
         TargetDirectory = ResolveTargetDirectory(args);
 
-        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
+
+    /// <summary>Null when a window is to open.</summary>
+    private static int? RunCommand(string[] args) =>
+        MumblrCommand.Run(args, ConfigStore.Default(), MainViewModel.RunningVersion, ConsoleEntry.Output, ConsoleEntry.Error);
 
     /// <summary>`mumblr .` means "write the dictation file here". No argument means the current directory.</summary>
     internal static string ResolveTargetDirectory(string[] args) =>

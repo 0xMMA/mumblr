@@ -19,7 +19,8 @@ go on to the next field or close the window.
 
 - **Words** - *Keyterms* are names and terms you say, spelled the way you want them. mumblr sends them along with
   the audio, so that they are heard in the first place. *Replacements* are for what comes out wrong all the
-  same: on the left what it writes, on the right what you mean.
+  same: on the left what it writes, on the right what you mean. Both can be kept
+  [from the terminal](guide.md#in-the-terminal) too, by you or by your agent.
 - **Dictation** - the languages the picker offers, whether filler words stay, and the line that goes in front of
   the text when it leaves the window.
 - **Zen mode** - whether **To herdr** presses Enter there ([more](guide.md#zen-mode)).
@@ -63,10 +64,12 @@ removing the keyboard hook. The state is saved either way. An upgrade keeps what
 
 The installer adds mumblr to your user `PATH` and removes it again on uninstall, so `mumblr .` works
 from any folder. A `PATH` change only reaches new terminals - the one you installed from still will
-not find it. For the portable build, add the folder you unzipped to `PATH` by hand:
+not find it. For the portable build, add `current\bin` in the folder you unzipped to `PATH` by hand. The
+`mumblr.exe` further up opens the window as well, but has no answer to
+[a command](guide.md#in-the-terminal):
 
 ```powershell
-$dir = "C:\where\you\unzipped"
+$dir = "C:\where\you\unzipped\current\bin"
 [Environment]::SetEnvironmentVariable('Path', "$([Environment]::GetEnvironmentVariable('Path','User'));$dir", 'User')
 ```
 

@@ -78,6 +78,9 @@ somewhere else. The few that are in it from the start are examples; take out wha
 goes to the top. For what still comes out wrong there are replacements right below it
 ([more](docs/settings.md#the-window)).
 
+Your agent can do it for you: it is the first to notice that a name is wrong again, and `mumblr keyterms add "Scriban"`
+is all it needs to know ([what to tell it](docs/guide.md#let-your-agent-keep-the-list)).
+
 There is room for more than 10,000 terms, and a long list costs no more than a short one. That goes for Realtime, which
 is what mumblr starts with. Batch takes the first 1,000 and is
 [billed differently](docs/settings.md#the-settings-file).
@@ -90,7 +93,7 @@ You need an [ElevenLabs](https://elevenlabs.io) key, which is billed per minute 
 1. Set your key in a terminal: `setx ELEVENLABS_API_KEY "your-key"`
 2. Download `Setup.exe` from the [latest release](https://github.com/0xMMA/mumblr/releases/latest) and run it.
    It is not signed, so Windows may ask whether you trust it. (`Portable.zip` runs from wherever you unzip it;
-   put that folder on your `PATH` yourself.)
+   put `current\bin` in there on your `PATH` yourself.)
 3. Open a **new** terminal, go to the repository you are working in, and start it with `mumblr .`
 4. Pick your microphone at the top of the window, and press **Record**.
 5. Give it [your words](#teach-it-your-words): `...`, **Settings**, **Words**. It is a minute's work and counts for
