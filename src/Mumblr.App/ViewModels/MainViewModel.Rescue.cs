@@ -381,6 +381,8 @@ public partial class MainViewModel
             lost.Remove(spoken);
         }
 
+        // That there is no text, when somebody wanted to update.
+        ClearCommandWarning();
         RefreshLoss();
 
         if (text == before)
@@ -420,6 +422,7 @@ public partial class MainViewModel
     private void DismissLoss()
     {
         lossDismissed = true;
+        ClearCommandWarning();
         RefreshLoss();
     }
 

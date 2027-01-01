@@ -870,8 +870,25 @@ public sealed class RescueTests : IDisposable
         viewModel.StatusMessage.ShouldContain("has no text yet");
 
         viewModel.DismissLossCommand.Execute(null);
+        viewModel.IsWarning.ShouldBeFalse();
         await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
         updates.ApplyAttempts.ShouldBe(1);
+    }
+
+    [AvaloniaFact]
+    public async Task And_the_refusal_goes_when_the_text_is_there()
+    {
+        updates.Outcome = UpdateService.UpdateCheck.Available;
+        updates.AvailableVersion = "0.9.9";
+        await OpenAsync();
+        await LoseTakeAsync(1);
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+        viewModel.IsWarning.ShouldBeTrue();
+
+        engines.ClipText = "Da.";
+        await TranscribeAgainAsync();
+        viewModel.IsWarning.ShouldBeFalse();
     }
 
     [AvaloniaFact]

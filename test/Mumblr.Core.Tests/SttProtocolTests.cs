@@ -410,7 +410,11 @@ public class RealtimeSttProtocolTests
 
         // Nothing has piled up that this side knows of, but the answer is late.
         server.ThinksFor = TimeSpan.FromMilliseconds(isBehind ? 0 : 700);
-        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key") { QuietMeansDone = TimeSpan.FromMilliseconds(350) };
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key") 
+        {
+            QuietMeansDone = TimeSpan.FromMilliseconds(isBehind ? 350 : 1),
+            QuietAfterALateAnswer = TimeSpan.FromMilliseconds(isBehind ? 1 : 350),
+        };
         var committed = new List<string>();
         engine.SegmentCommitted += committed.Add;
 
@@ -421,6 +425,38 @@ public class RealtimeSttProtocolTests
         await engine.StopAsync(token).WaitAsync(TimeSpan.FromSeconds(10), token);
 
         committed.ShouldBe(["Eins.", "Zwei.", "Drei.", "Vier."]);
+    }
+
+    [Fact]
+    public async Task A_server_that_never_gets_done_does_not_hold_the_stop()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var server = await FakeElevenLabsServer.StartAsync();
+        server.RealtimeReplies = [];
+        server.CommitReplies = [Committed("Eins."), .. Enumerable.Repeat(Partial("Und"), 200)];
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key") { ListenAtMost = TimeSpan.FromMilliseconds(200) };
+        var failures = new List<string>();
+        engine.Failed += ex => failures.Add(ex.Message);
+
+        await engine.PushAudioAsync(new byte[2 * PcmFormat.BytesPerSecond], token);
+        await engine.StartAsync(Options(server.BaseUrl), token);
+        await engine.StopAsync(token).WaitAsync(TimeSpan.FromSeconds(1.5), token);
+        failures.ShouldHaveSingleItem().ShouldBe("The last words did not arrive");
+    }
+
+    [Fact]
+    public void What_comes_before_the_commit_does_not_answer_it()
+    {
+        var last = new ElevenLabsRealtimeSttEngine.LastWords(false, TimeSpan.FromMinutes(1));
+        last.Heard("Noch von vorher.");
+        last.First.IsCompleted.ShouldBeFalse();
+
+        last.AreAskedFor();
+        last.Heard("Die Antwort.");
+        last.First.IsCompleted.ShouldBeTrue();
+        last.All.IsCompleted.ShouldBeFalse();
+        last.Heard(string.Empty);
+        last.All.IsCompleted.ShouldBeTrue();
     }
 
     [Fact]

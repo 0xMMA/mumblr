@@ -189,7 +189,7 @@ lines verbatim.
   one if there is nothing left, but a pause just before it brings a segment of its own first (`LastWords` in the
   realtime engine). After a close frame it sends nothing more, so the wait has to come before the goodbye, and
   it may hang up without returning one. After a slow connection there are as many segments as pauses in what had
-  piled up; then only an empty one or a second of silence is the end. A second commit with silence as an end marker does not work: now and
+  piled up; then only an empty one or three seconds of silence are the end. A second commit with silence as an end marker does not work: now and
   then the last word comes back twice.
 - **The microphone is open before the connection is,** so that nobody talks to a closed one. Both engines take audio
   before `StartAsync`, and whoever ends a take waits for `engineConnecting` first.

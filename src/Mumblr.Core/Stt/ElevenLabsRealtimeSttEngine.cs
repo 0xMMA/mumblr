@@ -58,9 +58,16 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
 
     /// <summary>
     /// With a backlog in front of the stop there are as many segments as pauses in it, and no telling which one is
-    /// the last. Measured: something comes at least every 200 ms until they are through.
+    /// the last. Measured: something comes at least every 430 ms until they are through. On a slow line a pause
+    /// for thought is one in the messages, too, only shorter.
     /// </summary>
-    internal TimeSpan QuietMeansDone { get; set; } = TimeSpan.FromSeconds(1);
+    internal TimeSpan QuietMeansDone { get; set; } = TimeSpan.FromSeconds(3);
+
+    /// <summary>The same where nothing but a late answer speaks for a backlog. Mostly there is none, and somebody waits.</summary>
+    internal TimeSpan QuietAfterALateAnswer { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Whatever keeps coming: a stop ends.</summary>
+    internal TimeSpan ListenAtMost { get; set; } = TimeSpan.FromSeconds(30);
 
     private const string EndIsMissing = "The last words did not arrive";
     private const string LineIsGone = "The connection to ElevenLabs is gone";
@@ -181,8 +188,11 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
         for (var offset = 0; offset < whole; offset += ChunkBytes)
             await SendChunkAsync(ws, ready.AsMemory(offset, ChunkBytes), commit: false, cancellationToken).ConfigureAwait(false);
 
-        if (andCommit)
-            await SendChunkAsync(ws, ready.AsMemory(whole), commit: true, cancellationToken).ConfigureAwait(false);
+        if (!andCommit)
+            return;
+
+        lastWords?.AreAskedFor();
+        await SendChunkAsync(ws, ready.AsMemory(whole), commit: true, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken = default)
@@ -234,9 +244,8 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
                     var rest = ListenAfterTheStop - Stopwatch.GetElapsedTime(stoppedAt);
                     if (!last.IsBehind)
                         await ArrivesAsync(last.All, ListenFor ?? (rest > ListenBehindTheFirst ? rest : ListenBehindTheFirst), cancellationToken).ConfigureAwait(false);
-                    else
-                        while (!last.All.IsCompleted && last.Quiet < QuietMeansDone && !cancellationToken.IsCancellationRequested)
-                            await ArrivesAsync(last.All, QuietMeansDone - last.Quiet, cancellationToken).ConfigureAwait(false);
+                    else if (!await GoesQuietAsync(last, isBehind ? QuietMeansDone : QuietAfterALateAnswer, cancellationToken).ConfigureAwait(false))
+                        Fail(new TimeoutException(EndIsMissing));
                 }
                 else if (!cancellationToken.IsCancellationRequested)
                 {
@@ -270,6 +279,25 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
     {
         if (Interlocked.Exchange(ref failures, 1) == 0)
             Failed?.Invoke(ex);
+    }
+
+    /// <summary>False when it was still going on after the longest that anybody can be asked to wait.</summary>
+    private async Task<bool> GoesQuietAsync(LastWords last, TimeSpan quiet, CancellationToken cancellationToken)
+    {
+        var startedAt = Stopwatch.GetTimestamp();
+        while (!last.All.IsCompleted && !cancellationToken.IsCancellationRequested)
+        {
+            var left = quiet - last.Quiet;
+            if (left <= TimeSpan.Zero)
+                return true;
+            var most = ListenAtMost - Stopwatch.GetElapsedTime(startedAt);
+            if (most <= TimeSpan.Zero)
+                return false;
+
+            await ArrivesAsync(last.All, left < most ? left : most, cancellationToken).ConfigureAwait(false);
+        }
+
+        return true;
     }
 
     private static async Task<bool> ArrivesAsync(Task words, TimeSpan within, CancellationToken cancellationToken)
@@ -411,11 +439,12 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
     /// say. A pause just before the stop makes it commit on its own as well, and that one arrives first: taken
     /// for the answer, it would cut off what was said after the pause.
     /// </summary>
-    private sealed class LastWords(bool isBehind, TimeSpan inTime)
+    internal sealed class LastWords(bool isBehind, TimeSpan inTime)
     {
         private readonly long since = Stopwatch.GetTimestamp();
         private long heardAt = Stopwatch.GetTimestamp();
         private volatile bool isBehind = isBehind;
+        private volatile bool askedFor;
 
         /// <summary>More than the two may come, so the second one is not the end. Certain once the first is there.</summary>
         public bool IsBehind => isBehind;
@@ -423,6 +452,16 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
         public TimeSpan Quiet => Stopwatch.GetElapsedTime(Interlocked.Read(ref heardAt));
 
         public void IsStillAtIt() => Interlocked.Exchange(ref heardAt, Stopwatch.GetTimestamp());
+
+        /// <summary>
+        /// The commit goes out now. On a slow line that is long after the stop, and what came until then answers
+        /// nothing.
+        /// </summary>
+        public void AreAskedFor()
+        {
+            IsStillAtIt();
+            askedFor = true;
+        }
 
         private readonly TaskCompletionSource first = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource all = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -435,6 +474,9 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
         public void Heard(string? text)
         {
             IsStillAtIt();
+            if (!askedFor)
+                return;
+
             if (!first.Task.IsCompleted && Stopwatch.GetElapsedTime(since) > inTime)
                 isBehind = true;
 
