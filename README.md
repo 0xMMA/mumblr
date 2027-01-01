@@ -71,12 +71,16 @@ listen for them: libraries, products, colleagues, the villains of your campaign.
 | NSubstitute | n-substitute | **NSubstitute** |
 | Scriban | Scriben | **Scriban** |
 
-<sub>One sentence, read by a synthetic voice three times with the list and three times without.</sub>
+<sub>One short text, read by a synthetic voice, three times with the list and three times without.</sub>
 
 It is one list, under **Settings**, **Words** in the `...` menu, one term per line, and you can paste one you have
-somewhere else. What you say most goes to the top. Realtime takes more than 10,000 terms, and there a long list costs no
-more than a short one. For what still comes out wrong there are replacements right below it
+somewhere else. The few that are in it from the start are examples; take out what you do not say. What you say most
+goes to the top. For what still comes out wrong there are replacements right below it
 ([more](docs/settings.md#the-window)).
+
+There is room for more than 10,000 terms, and a long list costs no more than a short one. That goes for Realtime, which
+is what mumblr starts with. Batch takes the first 1,000 and is
+[billed differently](docs/settings.md#the-settings-file).
 
 ## Install
 
@@ -94,11 +98,11 @@ You need an [ElevenLabs](https://elevenlabs.io) key, which is billed per minute 
 
 ## Privacy
 
-Your voice and your list of words go to ElevenLabs, which **stores** audio on its standard plans. Do not dictate anything that
-must not leave your computer: no credentials, no customer names. Edits run through the Claude Code you
-installed and signed in to. **To herdr** hands the text to the herdr on your computer, which takes it to the
-machine you are connected to there. Besides ElevenLabs, mumblr itself only contacts GitHub, to check for
-updates. No telemetry.
+Your voice and your list of words go to ElevenLabs, which **stores** audio on its standard plans. Do not dictate
+anything that must not leave your computer, and do not put it on the list: no credentials, no customer names.
+Edits run through the Claude Code you installed and signed in to. **To herdr** hands the text to the herdr on
+your computer, which takes it to the machine you are connected to there. Besides ElevenLabs, mumblr itself only
+contacts GitHub, to check for updates. No telemetry.
 
 ## Documentation
 

@@ -30,8 +30,9 @@ below goes into the library.
 - Ten names out of Curse of Strahd, a synthetic voice, two runs each: without help "Wallachie", "Arginvostold", "Strahd
   von Sarowitsch". From the library "Vallaki", "Argynvostholt", "Strahd von Zarovich", also with 5000 other terms beside
   them. As keyterms the same and a little better ("Ireena" instead of "Irena"), so the order of the list still counts.
-- English, two sentences, three runs each: "Velapack", "n-substitute" and "Scriben" without help, all right as keyterms,
-  and from the library all but the capital S of NSubstitute. That is the table in the README.
+- English, two short texts, three runs each. Without help "Velapack" or "Velo Pak", "n-substitute", "Scriben", "test
+  containers". As keyterms all right but for one "Test Containers" in three, from the library "N substitute" and "test
+  containers" stayed in one of the texts. The other one is the table in the README, with the words as keyterms.
 - "Claude" as a keyterm does not take anything away from "Cloud": the same text with and without, three runs each.
 - `---`, `***`, `#`, an ellipsis and an emoji are taken in both places, so a list may have dividers in it.
 - Review: an umlaut went out as six characters. Ten thousand long terms full of them were too much for the end of a
