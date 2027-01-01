@@ -61,6 +61,7 @@ public sealed class MumblrCommandTests : IDisposable
     [InlineData("keyterms", "--help")]
     [InlineData("keyterms", "add", "-?")]
     [InlineData("replacements", "-h")]
+    [InlineData("/help")]
     public void Help_is_where_people_look_for_it(params string[] args)
     {
         Run(args).ShouldBe(MumblrCommand.Done);
@@ -84,6 +85,8 @@ public sealed class MumblrCommandTests : IDisposable
     [InlineData("replacements", "add", " ", "zwei")]
     [InlineData("replacements", "remove")]
     [InlineData("replacements", "Cloud Code")]
+    [InlineData("add", "Vallaki")]
+    [InlineData("my", "folder")]
     public void What_makes_no_sense_changes_nothing_and_says_where_to_look(params string[] args)
     {
         Run(args).ShouldBe(MumblrCommand.NotUnderstood);
@@ -105,6 +108,7 @@ public sealed class MumblrCommandTests : IDisposable
     [InlineData("keyterms")]
     [InlineData("keyterms", "list")]
     [InlineData("KEYTERMS")]
+    [InlineData("keyterm")]
     public void Keyterms_are_listed_one_to_a_line(params string[] args)
     {
         Run(args).ShouldBe(MumblrCommand.Done);
@@ -118,6 +122,17 @@ public sealed class MumblrCommandTests : IDisposable
 
         Saved.Keyterms.ShouldBe(["Aspire", "herdr", "Vallaki", "D&D", "Ezmerelda d\u2019Avenir"]);
         Said.ShouldBe(["Added Vallaki.", "Added D&D.", "Added Ezmerelda d\u2019Avenir.", "5 keyterms, from the next recording on."]);
+    }
+
+    [Fact]
+    public void A_list_in_one_pair_of_quotes_is_still_a_list()
+    {
+        Run("keyterms", "add", "Vallaki\r\n  Krezk\n\nBarovia\tRahadin\n").ShouldBe(MumblrCommand.Done);
+        Saved.Keyterms.ShouldBe(["Aspire", "herdr", "Vallaki", "Krezk", "Barovia", "Rahadin"]);
+
+        Run("keyterms", "remove", "Krezk\nBarovia").ShouldBe(MumblrCommand.Done);
+        Saved.Keyterms.ShouldBe(["Aspire", "herdr", "Vallaki", "Rahadin"]);
+        Run("keyterms", "add", "").ShouldBe(MumblrCommand.Refused);
     }
 
     [Fact]
@@ -194,7 +209,8 @@ public sealed class MumblrCommandTests : IDisposable
 
         Run(args).ShouldBe(MumblrCommand.Refused);
 
-        Complaint.ShouldStartWith("The settings file cannot be read, and nothing was done.");
+        // An agent reads it, and would do what it is told.
+        Complaint.ShouldStartWith("There is a mistake in the settings file, and nothing was done. Do not delete it");
         Complaint.ShouldContain(Store.ConfigPath);
         File.ReadAllText(Store.ConfigPath).ShouldBe("{ \"keyterms\": [ \"a\" ");
     }
@@ -220,6 +236,24 @@ public sealed class MumblrCommandTests : IDisposable
 
         (await adding).ShouldBe(MumblrCommand.Done);
         Saved.Keyterms.ShouldContain("Vallaki");
+    }
+
+    [Theory]
+    [InlineData("keyterms")]
+    [InlineData("keyterms", "add", "Vallaki")]
+    public async Task One_that_somebody_has_open_is_not_called_broken(params string[] args)
+    {
+        var holding = new FileStream(Store.ConfigPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var running = Task.Run(() => Run(args), TestContext.Current.CancellationToken);
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        holding.Dispose();
+        (await running).ShouldBe(MumblrCommand.Done);
+
+        // And one who does not let go.
+        using (new FileStream(Store.ConfigPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Run(args).ShouldBe(MumblrCommand.Refused);
+        Complaint.ShouldNotContain("mistake");
+        Complaint.ShouldNotBeEmpty();
     }
 
     [Fact]

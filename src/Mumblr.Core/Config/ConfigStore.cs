@@ -6,7 +6,8 @@ namespace Mumblr.Core.Config;
 /// <summary>What a load produced: the config to work with, and whether the file was readable.</summary>
 /// <param name="Config">The parsed file, or a first-run default when it could not be parsed.</param>
 /// <param name="Broken">True when the file exists but could not be read or parsed.</param>
-public sealed record ConfigLoad(MumblrConfig Config, bool Broken);
+/// <param name="Problem">Why, when it is the file that could not be got at and not what is in it.</param>
+public sealed record ConfigLoad(MumblrConfig Config, bool Broken, Exception? Problem = null);
 
 /// <summary>Loads and saves <see cref="MumblrConfig"/> as a single JSON file.</summary>
 public sealed class ConfigStore
@@ -65,12 +66,29 @@ public sealed class ConfigStore
 
             return new ConfigLoad(config, Broken: false);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             // A broken config must never stop the app from recording, so a caller that has nothing
             // yet - the constructor - gets defaults. It is left on disk exactly as it is, and the
             // caller is told, because silently replacing it is how a typo costs every setting.
-            return new ConfigLoad(Unknown(), Broken: true);
+            return new ConfigLoad(Unknown(), Broken: true, ex is IOException or UnauthorizedAccessException ? ex : null);
+        }
+    }
+
+    /// <summary>
+    /// For a command, which has nothing to go on with. Another program that has the file open for a moment is waited
+    /// for, and throws when it does not let go; broken is only what nobody can read.
+    /// </summary>
+    public ConfigLoad LoadPatiently()
+    {
+        for (var left = 20; ; left--)
+        {
+            var loaded = LoadDetailed();
+            if (loaded.Problem is null)
+                return loaded;
+            if (left == 0)
+                throw loaded.Problem;
+            Thread.Sleep(50);
         }
     }
 
@@ -196,7 +214,7 @@ public sealed class ConfigStore
         {
             for (var left = 20; ; left--)
             {
-                var loaded = LoadDetailed();
+                var loaded = LoadPatiently();
                 if (loaded.Broken)
                     return false;
                 if (!change(loaded.Config))

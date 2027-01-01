@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
 
 namespace Mumblr.App.Updates;
 
@@ -11,7 +13,7 @@ namespace Mumblr.App.Updates;
 /// installer nor an unzipped portable build gave you that command. Velopack does not touch PATH,
 /// so the app has to.
 /// </summary>
-internal static class PathRegistration
+internal static partial class PathRegistration
 {
     /// <summary>
     /// The folder of <see cref="ConsoleEntry"/>, and the one of Velopack's stub above it, which was the entry up to
@@ -70,35 +72,27 @@ internal static class PathRegistration
     /// exercised on Linux, against Windows paths.
     /// </summary>
     private static bool Matches(string entry, string directory) =>
-        string.Equals(Trim(entry), Trim(directory), StringComparison.OrdinalIgnoreCase);
+        string.Equals(Trim(Environment.ExpandEnvironmentVariables(entry)), Trim(directory), StringComparison.OrdinalIgnoreCase);
 
     private static string Trim(string path) => path.TrimEnd('\\', '/');
 
-    public static void Register()
+    public static void Register() => Apply(WithEntry);
+
+    public static void Unregister() => Apply(WithoutEntry);
+
+    private static void Apply(Func<string?, string, string, string?> change)
     {
         if (!OperatingSystem.IsWindows())
             return;
 
-        Apply((command, stub) => WithEntry(Read(), command, stub));
-    }
-
-    public static void Unregister()
-    {
-        if (!OperatingSystem.IsWindows())
-            return;
-
-        Apply((command, stub) => WithoutEntry(Read(), command, stub));
-    }
-
-    private static void Apply(Func<string, string, string?> change)
-    {
         try
         {
             if (Resolve(AppContext.BaseDirectory, File.Exists) is not { } installed)
                 return;
 
-            if (change(installed.Command, installed.Stub) is { } updated)
-                Environment.SetEnvironmentVariable("Path", updated, EnvironmentVariableTarget.User);
+            using var environment = Registry.CurrentUser.CreateSubKey("Environment");
+            if (Apply(environment, path => change(path, installed.Command, installed.Stub)))
+                TellEverybody();
         }
         catch (Exception)
         {
@@ -107,6 +101,30 @@ internal static class PathRegistration
         }
     }
 
-    private static string? Read() =>
-        Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User);
+    /// <summary>
+    /// Not through <see cref="Environment"/>: that reads %USERPROFILE%\bin as the folder it stands for today and
+    /// writes it back like that, and every entry of the user is rewritten for the sake of ours.
+    /// </summary>
+    internal static bool Apply(RegistryKey environment, Func<string?, string?> change)
+    {
+        const string name = "Path";
+        var path = environment.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+        if (change(path) is not { } updated)
+            return false;
+
+        environment.SetValue(name, updated, path is null ? RegistryValueKind.ExpandString : environment.GetValueKind(name));
+        return true;
+    }
+
+    /// <summary>Or a new terminal would have the old PATH until the next time somebody signs in.</summary>
+    private static void TellEverybody()
+    {
+        const nint everybody = 0xFFFF;
+        const uint settingsHaveChanged = 0x001A;
+        const uint butNotWhoeverHangs = 0x0002;
+        SendMessageTimeout(everybody, settingsHaveChanged, 0, "Environment", butNotWhoeverHangs, 1000, out _);
+    }
+
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageTimeoutW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint SendMessageTimeout(nint window, uint message, nint wParam, string lParam, uint flags, uint timeout, out nint result);
 }

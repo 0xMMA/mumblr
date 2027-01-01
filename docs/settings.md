@@ -65,8 +65,8 @@ removing the keyboard hook. The state is saved either way. An upgrade keeps what
 The installer adds mumblr to your user `PATH` and removes it again on uninstall, so `mumblr .` works
 from any folder. A `PATH` change only reaches new terminals - the one you installed from still will
 not find it. For the portable build, add `current\bin` in the folder you unzipped to `PATH` by hand. The
-`mumblr.exe` further up opens the window as well, but has no answer to
-[a command](guide.md#in-the-terminal):
+`mumblr.exe` further up opens the window as well, but does not know which folder you are in, and has no
+answer to [a command](guide.md#in-the-terminal):
 
 ```powershell
 $dir = "C:\where\you\unzipped\current\bin"

@@ -127,6 +127,39 @@ public class ProgramTests
     }
 
     [Fact]
+    public void A_variable_in_the_path_stays_one()
+    {
+        // In this form the compiler sees it as well.
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("the registry");
+            return;
+        }
+
+        var name = $@"Software\mumblr-test-{Guid.NewGuid():N}";
+        using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(name);
+        try
+        {
+            key.SetValue("Path", $@"%USERPROFILE%\bin;{Stub};%NOT_SET_HERE%", Microsoft.Win32.RegistryValueKind.ExpandString);
+
+            PathRegistration.Apply(key, path => PathRegistration.WithEntry(path, Bin, Stub)).ShouldBeTrue();
+
+            key.GetValue("Path", null, Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames).ShouldBe($@"%USERPROFILE%\bin;{Bin};%NOT_SET_HERE%");
+            key.GetValueKind("Path").ShouldBe(Microsoft.Win32.RegistryValueKind.ExpandString);
+            PathRegistration.Apply(key, path => PathRegistration.WithEntry(path, Bin, Stub)).ShouldBeFalse();
+
+            // Somebody without any.
+            key.DeleteValue("Path");
+            PathRegistration.Apply(key, path => PathRegistration.WithEntry(path, Bin, Stub)).ShouldBeTrue();
+            key.GetValue("Path").ShouldBe(Bin);
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(name);
+        }
+    }
+
+    [Fact]
     public void Uninstalling_removes_the_entry_and_leaves_the_rest()
     {
         PathRegistration.WithoutEntry($@"C:\Windows;{Bin};C:\Tools;{Stub}", Bin, Stub).ShouldBe(@"C:\Windows;C:\Tools");

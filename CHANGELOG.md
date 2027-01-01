@@ -11,8 +11,11 @@ release.
   with nothing to list them; `mumblr replacements add "Wallachie" "Vallaki"` for what still comes out wrong. An open
   window follows by itself. It is made for the agent that gets your dictation and notices that a name is wrong again:
   [what to tell it](https://github.com/0xMMA/mumblr/blob/main/docs/guide.md#let-your-agent-keep-the-list).
-- Open a new terminal after the update, the commands are silent in an old one. If you use the portable version, put
-  `current\bin` on your `PATH` instead of the folder above it.
+- **`mumblr .` writes into the folder you are in.** That is what it was always said to do, but an installed mumblr never
+  learned which folder that was and put everything into `mumblr` in your documents. If you would rather have it there,
+  start it from the taskbar or the start menu.
+- Open a new terminal after the update. In an old one the commands are silent, and `mumblr .` is as it was. If
+  you use the portable version, put `current\bin` on your `PATH` instead of the folder above it.
 
 ## 0.5.1
 

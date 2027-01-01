@@ -23,9 +23,8 @@ leads there, only Copy.
 
 ## Decisions
 - It came up in December 2026, and the herdr button was put first.
-- 2026-12-30: herdr is enough for him for now. Looked into, not to be built until he asks.
-- 2026-12-30: he sees it as a larger feature of its own, for the people who do not use herdr, and wants it at
-  the back of the list.
+- 2026-12-30: herdr is enough for now. Looked into, not to be built until it is asked for.
+- 2026-12-30: a larger feature of its own, for the people who do not use herdr, and at the back of the list.
 
 ## What others do, and what Windows allows (2026-12-30)
 - The usual way is the clipboard and a simulated paste. Handy has it as a setting per user: Ctrl+V in general,

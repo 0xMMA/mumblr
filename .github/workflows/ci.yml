@@ -9,6 +9,8 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    # A window that keeps the pipe of its terminal would be waited for until the end of days.
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4

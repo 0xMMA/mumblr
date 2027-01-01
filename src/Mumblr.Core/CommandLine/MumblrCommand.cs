@@ -23,7 +23,7 @@ public static class MumblrCommand
         var rest = args.Skip(1).ToList();
         switch (args[0].ToLowerInvariant())
         {
-            case "--version":
+            case "--version" or "version":
                 output.WriteLine(version);
                 return Done;
 
@@ -32,26 +32,30 @@ public static class MumblrCommand
                 output.Write(Help(version));
                 return Done;
 
-            case "keyterms" or "replacements" when rest.Any(IsHelp):
+            case "keyterms" or "keyterm" or "replacements" or "replacement" when rest.Any(IsHelp):
                 output.Write(Help(version));
                 return Done;
 
-            case "keyterms":
+            case "keyterms" or "keyterm":
                 return Keyterms(rest, store, output, error);
 
-            case "replacements":
+            case "replacements" or "replacement":
                 return Replacements(rest, store, output, error);
 
             // It used to open a window, which is no answer to somebody who has mistyped.
             case ['-', ..]:
                 return Wrong($"There is no option {args[0]}.", error);
 
+            // A folder stands alone. This one has a space in it and no quotes, or is a command nobody knows.
+            case var _ when rest.Count > 0:
+                return Wrong($"There is no command {args[0]}, and a folder with a space in it has to be in quotes.", error);
+
             default:
                 return null;
         }
     }
 
-    private static bool IsHelp(string arg) => arg.ToLowerInvariant() is "-?" or "/?" or "-h" or "-help" or "--help";
+    private static bool IsHelp(string arg) => arg.ToLowerInvariant() is "-?" or "/?" or "-h" or "/h" or "-help" or "/help" or "--help";
 
     private static int Wrong(string what, TextWriter error)
     {
@@ -64,7 +68,12 @@ public static class MumblrCommand
     private static int Keyterms(List<string> args, ConfigStore store, TextWriter output, TextWriter error)
     {
         var options = args.Where(arg => arg.StartsWith('-')).ToList();
-        var terms = args.Skip(1).Except(options).Select(term => term.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        // Somebody who has a list passes it on as it is, all of it in one pair of quotes.
+        var terms = args.Skip(1).Except(options)
+            .SelectMany(arg => arg.Split(['\r', '\n', '\t'])).Select(term => term.Trim())
+            .Where((term, i) => term.Length > 0 || i == 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var toTheTop = options.Remove("--top");
 
         return (args.FirstOrDefault()?.ToLowerInvariant(), terms.Count, options.Count) switch
@@ -119,7 +128,7 @@ public static class MumblrCommand
 
         said.ForEach(output.WriteLine);
         if (said.Count > 0)
-            output.WriteLine($"{count} keyterms, from the next recording on.");
+            output.WriteLine($"{count} {(count == 1 ? "keyterm" : "keyterms")}, from the next recording on.");
 
         foreach (var term in refused)
             error.WriteLine($"\"{term}\" was not added. A keyterm has at most {KeytermPlanner.MaxWords} words and {KeytermLimits.Batch.MaxTermLength} characters, and none of < > {{ }} [ ] \\");
@@ -172,13 +181,21 @@ public static class MumblrCommand
 
     private static int List(ConfigStore store, TextWriter output, TextWriter error, Func<MumblrConfig, IEnumerable<string>> what)
     {
-        var loaded = store.LoadDetailed();
-        if (loaded.Broken)
-            return CannotRead(store, error);
+        try
+        {
+            var loaded = store.LoadPatiently();
+            if (loaded.Broken)
+                return CannotRead(store, error);
 
-        foreach (var line in what(loaded.Config))
-            output.WriteLine(line);
-        return Done;
+            foreach (var line in what(loaded.Config))
+                output.WriteLine(line);
+            return Done;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error.WriteLine($"The settings cannot be read at the moment: {ex.Message}");
+            return Refused;
+        }
     }
 
     private static int Remove(List<string> items, ConfigStore store, TextWriter output, TextWriter error, Func<MumblrConfig, string, bool> remove)
@@ -205,7 +222,7 @@ public static class MumblrCommand
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            error.WriteLine($"Nothing was changed, the settings could not be saved: {ex.Message}");
+            error.WriteLine($"Nothing was changed, something else has the settings or they may not be written: {ex.Message}");
         }
 
         return false;
@@ -213,7 +230,8 @@ public static class MumblrCommand
 
     private static int CannotRead(ConfigStore store, TextWriter error)
     {
-        error.WriteLine($"The settings file cannot be read, and nothing was done. Fix it or delete it: {store.ConfigPath}");
+        // Whoever reads this may be an agent, and do what it says.
+        error.WriteLine($"There is a mistake in the settings file, and nothing was done. Do not delete it, all settings are in it. Tell the user: {store.ConfigPath}");
         return Refused;
     }
 
@@ -236,7 +254,7 @@ public static class MumblrCommand
         mumblr --help                            this, also -? and -h
 
         Put everything that has a space or a special character in it in quotes. A folder
-        with the name of a command is written .\keyterms. The answer is 0 if everything
+        with the name of a command is written .\keyterms. The exit code is 0 if everything
         was done, 1 if something was not, and 2 if the command makes no sense.
 
         KEYTERMS are names and terms somebody says, spelled the way they should come out.

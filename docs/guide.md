@@ -237,8 +237,8 @@ mumblr replacements add "Wallachie" "Vallaki"
 mumblr replacements remove "Wallachie"
 ```
 
-No window opens for it. One that is open follows by itself, and a change counts from the next recording on. It is 0 when
-everything was done, 1 when something was not, and 2 when the command makes no sense. A folder with the name of a command
+No window opens for it. One that is open follows by itself, and a change counts from the next recording on. The exit
+code is 0 when everything was done, 1 when something was not, and 2 when the command makes no sense. A folder with the name of a command
 is `mumblr .\keyterms`.
 
 ### Let your agent keep the list
