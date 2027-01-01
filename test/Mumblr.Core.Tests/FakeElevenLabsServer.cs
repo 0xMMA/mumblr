@@ -133,6 +133,7 @@ public sealed class FakeElevenLabsServer : IAsyncDisposable
 
             var buffer = new byte[64 * 1024];
             var replied = false;
+            var message = new MemoryStream();
 
             while (socket.State == WebSocketState.Open)
             {
@@ -146,7 +147,13 @@ public sealed class FakeElevenLabsServer : IAsyncDisposable
                     break;
                 }
 
-                var json = Encoding.UTF8.GetString(buffer, 0, result.Count);
+                // A list of ten thousand terms does not come in one piece.
+                message.Write(buffer, 0, result.Count);
+                if (!result.EndOfMessage)
+                    continue;
+
+                var json = Encoding.UTF8.GetString(message.ToArray());
+                message.SetLength(0);
                 current.RealtimeMessages.Add(JsonDocument.Parse(json).RootElement.Clone());
 
                 if (current.RealtimeMessages[^1].GetProperty("commit").GetBoolean())

@@ -34,7 +34,7 @@ public sealed class MumblrConfig
     public bool AlwaysOnTop { get; set; }
 
     /// <summary>
-    /// Keyterms in priority order; the head of the list survives truncation for realtime. A term added here
+    /// Keyterms in priority order; realtime expects the head of the list and looks the rest up. A term added here
     /// reaches new installs only: a list without it may be one it was taken out of.
     /// </summary>
     public List<string> Keyterms { get; set; } = new()
@@ -47,6 +47,7 @@ public sealed class MumblrConfig
         "Velopack",
         "herdr",
         "mumblr",
+        "Claude",
     };
 
     /// <summary>Deterministic client-side replacements applied to committed transcript text.</summary>

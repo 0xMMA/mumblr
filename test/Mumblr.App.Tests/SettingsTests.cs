@@ -93,7 +93,22 @@ public sealed class SettingsTests : IDisposable
         settings.KeytermsNotice.ShouldStartWith("Left out, because ElevenLabs does not take them: a<b, eins zwei drei vier fünf sechs.");
 
         settings.Keyterms.Text = string.Join('\n', Enumerable.Range(1, 130).Select(i => $"T{i}"));
-        settings.KeytermsNotice.ShouldBe("130 terms. Realtime takes 100 of them, starting at the top, Batch all.");
+        settings.KeytermsNotice.ShouldBe("130 terms. Realtime listens for the first 100 all the time, and looks up the others when it hears something like them.");
+
+        settings.Keyterms.Text = string.Join('\n', Enumerable.Range(1, 1300).Select(i => $"T{i}"));
+        settings.KeytermsNotice.ShouldEndWith("when it hears something like them. Batch takes the first 1000.");
+
+        settings.Keyterms.Text = string.Join('\n', Enumerable.Range(1, 10_101).Select(i => $"T{i}"));
+        settings.KeytermsNotice.ShouldBe("10101 terms. Realtime takes 10100 of them, starting at the top, Batch 1000.");
+
+        // Somebody who stayed with the older model. It has no library.
+        settings.Keyterms.Text = string.Join('\n', Enumerable.Range(1, 131).Select(i => $"T{i}"));
+        var said = new List<string?>();
+        settings.PropertyChanged += (_, e) => said.Add(e.PropertyName);
+        AnotherWindowWrites(c => c.Stt.RealtimeModel = "scribe_v2_realtime");
+        viewModel.OnConfigFileChanged();
+        said.ShouldContain(nameof(settings.KeytermsNotice));
+        settings.KeytermsNotice.ShouldBe("131 terms. Realtime takes 100 of them, starting at the top, Batch all.");
     }
 
     [AvaloniaFact]

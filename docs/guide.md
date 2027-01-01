@@ -116,8 +116,8 @@ Your speech becomes the text on the page. Two interchangeable backends, switchab
 
 | Mode | What it does | Keyterms |
 |---|---|---|
-| **Realtime** (default) | Scribe v3 Live over a websocket. Text is written as you speak; words still being decided on are shown tinted in their place and are not part of the text yet. | 100, 1000 chars in all |
-| **Batch** | Scribe v3, one POST when you stop. Slower to first text, and it knows far more of your keyterms. | 1000, 50 chars each |
+| **Realtime** (default) | Scribe v3 Live over a websocket. Text is written as you speak; words still being decided on are shown tinted in their place and are not part of the text yet. | 100, 1000 chars in all, and 10,000 more in a library it looks into when something sounds like them |
+| **Batch** | Scribe v3, one POST when you stop. Slower to first text. | 1000, 50 chars each |
 
 `no_verbatim` is on, so filler words and false starts are dropped inside the model. The language is
 detected by default (**Any language**), which handles German with English technical terms out of the

@@ -127,4 +127,26 @@ public class LiveElevenLabsTests
         // An unknown code is dropped without an error, so only the echo proves the list arrived.
         first.ShouldContain("\"secondary_languages\":[\"en\",\"fr\"]");
     }
+
+    [Fact]
+    public async Task A_session_takes_as_long_a_list_as_mumblr_would_ever_send()
+    {
+        Assert.SkipUnless(Key() is { Length: > 0 }, $"set {OptIn}=1 to run the live tests");
+        var key = Key()!;
+
+        // Every limit at once: the number, the length, and the two bytes of an umlaut. One over, and the session ends
+        // with an error, which is why this listens for one.
+        var terms = Enumerable.Range(1, 11_000).Select(i => $"{i:00000}{new string('\u00FC', 45)}").ToList();
+        var failures = new List<Exception>();
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => key);
+        engine.Failed += failures.Add;
+
+        await engine.StartAsync(new() { ModelId = SttConfig.DefaultRealtimeModel, Keyterms = terms }, TestContext.Current.CancellationToken);
+        await engine.PushAudioAsync(Tone(), TestContext.Current.CancellationToken);
+        await Task.Delay(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+        await engine.StopAsync(TestContext.Current.CancellationToken);
+
+        failures.ShouldBeEmpty();
+        KeytermPlanner.PlanRealtime(terms, SttConfig.DefaultRealtimeModel).Library.Count.ShouldBe(10_000);
+    }
 }

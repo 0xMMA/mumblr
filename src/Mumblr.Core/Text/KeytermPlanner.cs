@@ -16,7 +16,19 @@ public readonly record struct KeytermLimits(int MaxTerms, int MaxTermLength, int
     /// as at least 20 seconds. The head of the list is what a command names most often anyway.
     /// </summary>
     public static readonly KeytermLimits CommandClip = Batch with { MaxTerms = 100 };
+
+    /// <summary>
+    /// What fits beside the keyterms of a realtime session. Tried on 1 January 2027: one term more, or one
+    /// character, and the session is over. There is a limit of 2 MB as well, which these two cannot reach.
+    /// </summary>
+    public static readonly KeytermLimits Library = new(10_000, 50);
 }
+
+/// <summary>
+/// The two ways a term gets into a realtime session: the model expects the keyterms all the time, and looks into the
+/// library when it hears something like one of them.
+/// </summary>
+public sealed record RealtimeKeyterms(IReadOnlyList<string> Keyterms, IReadOnlyList<string> Library);
 
 /// <summary>
 /// Trims a user maintained, priority ordered keyterm list down to what a backend accepts.
@@ -60,6 +72,23 @@ public static class KeytermPlanner
 
         return result;
     }
+
+    /// <summary>The head of the list as keyterms, and what does not fit there into the library.</summary>
+    public static RealtimeKeyterms PlanRealtime(IEnumerable<string> keyterms, string modelId)
+    {
+        var terms = keyterms.ToList();
+        var head = Plan(terms, KeytermLimits.Realtime);
+        if (!HasLibrary(modelId))
+            return new(head, []);
+
+        var rest = Plan(terms, KeytermLimits.Library with { MaxTerms = int.MaxValue })
+            .Except(head, StringComparer.OrdinalIgnoreCase)
+            .Take(KeytermLimits.Library.MaxTerms);
+        return new(head, [.. rest]);
+    }
+
+    /// <summary>By name and not by exclusion: a model without one ends the session over it, and with it the text of the take.</summary>
+    private static bool HasLibrary(string modelId) => modelId.Equals("scribe_v3_live", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// A term the API would reject is dropped rather than repaired. Truncating or stripping

@@ -125,7 +125,7 @@
                               ItemsSource="{Binding SttModes}"
                               SelectedItem="{Binding SelectedSttMode}"
                               IsEnabled="{Binding !IsRecording}"
-                              ToolTip.Tip="Realtime writes while you talk. Batch sends the whole take when you stop: slower to the first word, but it knows far more of your keyterms." />
+                              ToolTip.Tip="Realtime writes while you talk. Batch sends the whole take when you stop: slower to the first word." />
                     <ComboBox Grid.Column="2"
                               Theme="{StaticResource Picker}"
                               ItemsSource="{Binding Languages}"

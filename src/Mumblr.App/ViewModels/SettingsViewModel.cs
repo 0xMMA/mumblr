@@ -55,6 +55,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         foreach (var text in texts)
             text.Refresh();
 
+        // Depends on the model as well, which is only in the file.
+        OnPropertyChanged(nameof(KeytermsNotice));
+
         if (removedReplacements.Count == 0 && !Replacements.Any(row => row.IsEdited))
             ReadReplacements();
 
@@ -113,17 +116,22 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             var terms = Lines(Keyterms.Text);
             var limits = KeytermLimits.Realtime;
             var usable = terms.Where(term => term.Length <= limits.MaxTermLength && KeytermPlanner.IsAcceptable(term)).ToList();
-            var sent = KeytermPlanner.Plan(terms, limits).Count;
+            var realtime = KeytermPlanner.PlanRealtime(terms, config().Stt.ResolveRealtimeModel());
+            var sent = realtime.Keyterms.Count;
 
             if (terms.Except(usable).ToList() is { Count: > 0 } refused)
                 return $"Left out, because ElevenLabs does not take them: {string.Join(", ", refused.Take(3))}{(refused.Count > 3 ? $" and {refused.Count - 3} more" : string.Empty)}. "
                        + $"A term has at most {KeytermPlanner.MaxWords} words and {limits.MaxTermLength} characters, and none of < > {{ }} [ ] \\";
 
             var count = usable.Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            if (sent == count)
+                return string.Empty;
+
             var inBatch = KeytermPlanner.Plan(terms, KeytermLimits.Batch).Count;
-            return sent < count
-                ? $"{count} terms. Realtime takes {sent} of them, starting at the top, Batch {(inBatch < count ? inBatch : "all")}."
-                : string.Empty;
+            return sent + realtime.Library.Count < count
+                ? $"{count} terms. Realtime takes {sent + realtime.Library.Count} of them, starting at the top, Batch {(inBatch < count ? inBatch : "all")}."
+                : $"{count} terms. Realtime listens for the first {sent} all the time, and looks up the others when it hears something like them."
+                  + (inBatch < count ? $" Batch takes the first {inBatch}." : string.Empty);
         }
     }
 

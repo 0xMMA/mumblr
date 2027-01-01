@@ -121,7 +121,9 @@ lines verbatim.
   both did it). Check `IsWarning` before informing, or a real failure becomes a silent one.
 - **ElevenLabs keyterms are repeated parameters, never a JSON array.** Batch 1000 x 50 chars,
   realtime 100 terms and 1000 chars over all of them, at most 5 words per term, and `< > { } [ ] \` are forbidden inside a term. One
-  bad term kills the whole request, so `KeytermPlanner` drops rather than repairs.
+  bad term kills the whole request, so `KeytermPlanner` drops rather than repairs. What realtime has no room for goes
+  into `keyterm_library`, which is an array, belongs into the first audio chunk and nowhere else, and ends the session
+  with every model but `scribe_v3_live`.
 - **`vpk upload` reads the asset names from its own manifest, not from the directory.** Renaming a
   file between `pack` and `upload` fails with "Could not find file" and leaves a draft release
   holding only the `.nupkg`. Rename on the release afterwards, through the GitHub API —

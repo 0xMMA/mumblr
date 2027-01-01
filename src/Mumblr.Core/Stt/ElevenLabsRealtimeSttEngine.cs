@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Mumblr.Core.Text;
 
 namespace Mumblr.Core.Stt;
@@ -20,6 +21,9 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
     private readonly SemaphoreSlim sendLock = new(1, 1);
     private readonly MemoryStream pending = new();
     private readonly Lock pendingGate = new();
+
+    /// <summary>Goes along with the first chunk and with no other: a later one ends the session.</summary>
+    private IReadOnlyList<string>? library;
 
     /// <summary>One take per engine, so once stopped it stays stopped - also when it was still connecting.</summary>
     private readonly CancellationTokenSource stopped = new();
@@ -69,6 +73,8 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
     /// <summary>Whatever keeps coming: a stop ends.</summary>
     internal TimeSpan ListenAtMost { get; set; } = TimeSpan.FromSeconds(30);
 
+    private static readonly JsonSerializerOptions WithoutNulls = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+
     private const string EndIsMissing = "The last words did not arrive";
     private const string LineIsGone = "The connection to ElevenLabs is gone";
 
@@ -110,8 +116,9 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
 
     public async Task StartAsync(SttSessionOptions options, CancellationToken cancellationToken = default)
     {
-        var keyterms = KeytermPlanner.Plan(options.Keyterms, KeytermLimits.Realtime);
-        var uri = ElevenLabsRequest.BuildRealtimeUri(options, keyterms);
+        var terms = KeytermPlanner.PlanRealtime(options.Keyterms, options.ModelId);
+        var uri = ElevenLabsRequest.BuildRealtimeUri(options, terms.Keyterms);
+        library = terms.Library.Count > 0 ? terms.Library : null;
 
         var ws = socketFactory();
         ws.Options.SetRequestHeader("xi-api-key", apiKeyFactory());
@@ -333,16 +340,19 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
 
     private async Task SendChunkAsync(ClientWebSocket ws, ReadOnlyMemory<byte> pcm16, bool commit, CancellationToken cancellationToken)
     {
+        if (ws.State != WebSocketState.Open)
+            return;
+
+        // One chunk at a time gets here, see sendLock.
         var payload = JsonSerializer.Serialize(new
         {
             message_type = "input_audio_chunk",
             audio_base_64 = Convert.ToBase64String(pcm16.Span),
             commit,
             sample_rate = Audio.PcmFormat.SampleRate,
-        });
-
-        if (ws.State != WebSocketState.Open)
-            return;
+            keyterm_library = library,
+        }, WithoutNulls);
+        library = null;
 
         try
         {

@@ -31,8 +31,12 @@ release.
   goes for the entries you have already, but only where the word begins with a capital, and for the s from five
   letters on. If it takes something for a name that is none, give exactly that part an entry of its own. A compound
   in one word needs one, too.
-- **mumblr is a keyterm on a fresh install,** so that it understands its own name. An existing settings file
-  keeps its own list; add it under **Settings**, **Words** if you say the word.
+- **A long list of keyterms counts to the end in Realtime.** It used to stop after the first 100, or after 1000
+  characters, and the rest was left out. Now ElevenLabs gets up to 10,000 more as a library and looks into it when it
+  hears something like one of them. There is nothing to switch on. What you say most belongs at the top of the list all
+  the same. Not with the older `scribe_v2_realtime`, if you have picked that.
+- **mumblr and Claude are keyterms on a fresh install,** so that it understands these two names. An existing settings
+  file keeps its own list; add them under **Settings**, **Words** if you say them.
 
 ## 0.5.0
 

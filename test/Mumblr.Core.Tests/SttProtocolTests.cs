@@ -231,6 +231,58 @@ public class RealtimeSttProtocolTests
         chunks[0].GetProperty("commit").GetBoolean().ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(8000)] // said while connecting
+    public async Task The_library_goes_with_the_first_chunk_and_no_other(int before)
+    {
+        var terms = Enumerable.Range(1, 3000).Select(i => $"W\u00F6rtchen {i}").ToList();
+        await using var server = await FakeElevenLabsServer.StartAsync();
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key");
+
+        await engine.PushAudioAsync(new byte[before]);
+        await engine.StartAsync(Options(server.BaseUrl) with { ModelId = "scribe_v3_live", Keyterms = terms });
+        await engine.PushAudioAsync(new byte[8000]);
+        await engine.StopAsync();
+
+        var inTheAddress = server.RealtimeQuery!.Split("&keyterms=").Length - 1;
+        server.RealtimeMessages[0].GetProperty("keyterm_library").EnumerateArray().Select(term => term.GetString())
+            .ShouldBe(terms.Skip(inTheAddress));
+        inTheAddress.ShouldBeGreaterThan(50);
+        server.RealtimeMessages.Count.ShouldBeGreaterThan(2);
+        server.RealtimeMessages.Skip(1).ShouldAllBe(message => !HasLibrary(message));
+    }
+
+    [Fact]
+    public async Task So_it_does_in_a_take_that_is_nothing_but_its_end()
+    {
+        await using var server = await FakeElevenLabsServer.StartAsync();
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key");
+
+        await engine.StartAsync(Options(server.BaseUrl) with { ModelId = "scribe_v3_live", Keyterms = [.. Enumerable.Range(1, 101).Select(i => $"T{i}")] });
+        await engine.PushAudioAsync(new byte[1000]);
+        await engine.StopAsync();
+
+        server.RealtimeMessages.ShouldHaveSingleItem().GetProperty("keyterm_library").EnumerateArray().ShouldHaveSingleItem().GetString().ShouldBe("T101");
+    }
+
+    [Fact]
+    public async Task Without_one_it_is_not_even_mentioned()
+    {
+        // Null is not nothing to somebody who checks what he gets.
+        await using var server = await FakeElevenLabsServer.StartAsync();
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key");
+
+        await engine.StartAsync(Options(server.BaseUrl) with { ModelId = "scribe_v3_live" });
+        await engine.PushAudioAsync(new byte[3200]);
+        await engine.StopAsync();
+
+        server.RealtimeMessages.ShouldNotBeEmpty();
+        server.RealtimeMessages.ShouldAllBe(message => !HasLibrary(message));
+    }
+
+    private static bool HasLibrary(JsonElement message) => message.TryGetProperty("keyterm_library", out _);
+
     [Fact]
     public async Task What_was_said_while_connecting_goes_first()
     {
