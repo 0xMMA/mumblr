@@ -1870,6 +1870,100 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void A_window_nobody_said_anything_in_leaves_no_file()
+    {
+        var viewModel = CreateViewModel();
+        File.Exists(viewModel.DocumentPath).ShouldBeTrue();
+
+        viewModel.Shutdown();
+
+        Directory.GetFiles(workspace, "dictated-*").ShouldBeEmpty();
+    }
+
+    [AvaloniaFact]
+    public async Task Closing_on_a_cleared_page_leaves_the_recording_and_what_was_said()
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        capture.Emit(new byte[3200]);
+        engines.Last!.Commit("Gesagt.");
+        await PumpAsync();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        viewModel.ClearCommand.Execute(null);
+        File.Exists(viewModel.DocumentPath).ShouldBeTrue("the window is still open, and somebody may have its path");
+
+        viewModel.Shutdown();
+
+        File.Exists(viewModel.DocumentPath).ShouldBeFalse();
+        File.ReadAllText(Path.ChangeExtension(viewModel.DocumentPath, ".raw.md")).ShouldBe("Gesagt.");
+        File.Exists(Path.ChangeExtension(viewModel.DocumentPath, ".wav")).ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public void Closing_on_an_empty_page_keeps_what_another_program_has_written()
+    {
+        var viewModel = CreateViewModel();
+        File.WriteAllText(viewModel.DocumentPath, "Von dort.");
+
+        viewModel.Shutdown();
+
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe("Von dort.");
+    }
+
+    [AvaloniaFact]
+    public async Task A_stop_the_closing_window_has_overtaken_does_not_bring_the_empty_file_back()
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        var closing = new TaskCompletionSource();
+        engines.Last!.StopGate = closing;
+
+        var stopping = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        _ = Task.Delay(50, TestContext.Current.CancellationToken).ContinueWith(_ => closing.SetResult(), TaskScheduler.Default);
+        viewModel.Shutdown();
+        await stopping;
+        await PumpAsync();
+
+        File.Exists(viewModel.DocumentPath).ShouldBeFalse();
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_update_on_an_empty_page_leaves_no_file_unless_the_window_stays(bool restarts)
+    {
+        var viewModel = CreateViewModel();
+        updates.Outcome = UpdateService.UpdateCheck.Available;
+        updates.AvailableVersion = "0.9.9";
+        updates.ApplyResult = restarts;
+        bool? there = null;
+        updates.OnApply = () => there = File.Exists(viewModel.DocumentPath);
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+        await PumpAsync();
+
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+
+        there.ShouldBe(false);
+        File.Exists(viewModel.DocumentPath).ShouldBe(!restarts);
+    }
+
+    [AvaloniaFact]
+    public async Task An_update_keeps_the_file_that_has_text()
+    {
+        var viewModel = CreateViewModel();
+        editor.Text = "Der Text.";
+        updates.Outcome = UpdateService.UpdateCheck.Available;
+        updates.AvailableVersion = "0.9.9";
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+        await PumpAsync();
+
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+
+        updates.Applied.ShouldBeTrue();
+        File.ReadAllText(viewModel.DocumentPath).ShouldBe("Der Text.");
+    }
+
+    [AvaloniaFact]
     public async Task Closing_the_window_calls_off_a_running_edit()
     {
         var viewModel = CreateViewModel();

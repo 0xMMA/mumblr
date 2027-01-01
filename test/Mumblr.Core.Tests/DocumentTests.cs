@@ -100,6 +100,57 @@ public class DictationDocumentTests : IDisposable
     }
 
     [Fact]
+    public void A_recording_without_its_markdown_keeps_its_name_to_itself()
+    {
+        // The hour that comes twice in autumn, after a window that closed on an empty page.
+        var now = new DateTimeOffset(2026, 10, 25, 2, 30, 0, TimeSpan.FromHours(2));
+        var first = DictationDocument.Create(directory, now);
+        File.WriteAllText(first.WavPath, "audio");
+        first.DiscardIfEmpty().ShouldBeTrue();
+
+        var second = DictationDocument.Create(directory, now.AddHours(1).ToOffset(TimeSpan.FromHours(1)));
+        second.WavPath.ShouldNotBe(first.WavPath);
+        second.AppendRaw("Gesagt.");
+        second.DiscardIfEmpty().ShouldBeTrue();
+
+        var third = DictationDocument.Create(directory, now);
+        third.RawPath.ShouldNotBe(second.RawPath);
+        third.WavPath.ShouldNotBe(first.WavPath);
+    }
+
+    [Fact]
+    public void Only_an_empty_file_is_discarded()
+    {
+        var document = DictationDocument.Create(directory);
+
+        // Goes by the disk: this window knows nothing of it yet.
+        File.WriteAllText(document.MarkdownPath, "Von dort.");
+        document.DiscardIfEmpty().ShouldBeFalse();
+        File.ReadAllText(document.MarkdownPath).ShouldBe("Von dort.");
+
+        File.WriteAllText(document.MarkdownPath, string.Empty);
+        document.DiscardIfEmpty().ShouldBeTrue();
+        File.Exists(document.MarkdownPath).ShouldBeFalse();
+
+        document.DiscardIfEmpty().ShouldBeFalse("there is nothing left to discard");
+    }
+
+    [Fact]
+    public void An_empty_file_another_program_is_about_to_write_is_kept()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows refuses to open what somebody else is writing.");
+        var document = DictationDocument.Create(directory);
+
+        using (var theirs = new FileStream(document.MarkdownPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+        {
+            document.DiscardIfEmpty().ShouldBeFalse();
+            theirs.Write("Von dort."u8);
+        }
+
+        File.ReadAllText(document.MarkdownPath).ShouldBe("Von dort.");
+    }
+
+    [Fact]
     public void Appends_every_segment_to_a_raw_file_next_to_the_markdown()
     {
         var document = DictationDocument.Create(directory);

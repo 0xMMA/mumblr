@@ -16,6 +16,8 @@ release.
   they ended could not be transcribed.
 - **Open folder** is in the `...` menu, for when you started mumblr from the taskbar and wonder where the files
   went. That is `mumblr` in your documents.
+- **No empty files left behind.** A window you close on an empty page takes its empty `.md` with it, and so does an
+  update. The audio and the `.raw.md` stay. What is lying there already stays as well for now.
 - A full disk no longer takes the text with the audio, and the audio file is whole up to the last seconds even if
   mumblr is killed.
 - **Replacements also find a name with an s and with hyphens.** With `bridog` -> `Bridork`, "Bridogs" becomes

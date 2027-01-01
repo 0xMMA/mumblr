@@ -60,17 +60,17 @@ public sealed class DictationDocument
         var markdown = Path.Combine(full, $"dictated-{stamp}.md");
         var wav = Path.Combine(full, $"dictated-{stamp}.wav");
 
-        // Collisions only happen when two instances start in the same second.
-        var suffix = 1;
-        while (File.Exists(markdown))
+        // Two instances in the same second, or the hour that comes twice in autumn. The recording counts as
+        // well: a window that closed on an empty page has left nothing else.
+        var document = new DictationDocument(markdown, wav);
+        for (var suffix = 1; File.Exists(document.MarkdownPath) || File.Exists(document.WavPath) || File.Exists(document.RawPath); suffix++)
         {
-            markdown = Path.Combine(full, $"dictated-{stamp}-{suffix}.md");
-            wav = Path.Combine(full, $"dictated-{stamp}-{suffix}.wav");
-            suffix++;
+            var name = Path.Combine(full, $"dictated-{stamp}-{suffix}");
+            document = new DictationDocument($"{name}.md", $"{name}.wav");
         }
 
-        File.WriteAllText(markdown, string.Empty);
-        return new DictationDocument(markdown, wav);
+        File.WriteAllText(document.MarkdownPath, string.Empty);
+        return document;
     }
 
     /// <summary>
@@ -164,6 +164,28 @@ public sealed class DictationDocument
 
         brokenWrite = null;
         Known = text;
+    }
+
+    /// <summary>
+    /// The window is going, and an empty file says nothing to whoever finds it. True when it is gone. Goes by
+    /// what is on the disk and not by the page, and keeps the file open while it deletes: nobody can put
+    /// something in between the look and the deletion, and a program that has it open for writing keeps it.
+    /// </summary>
+    public bool DiscardIfEmpty()
+    {
+        try
+        {
+            using var file = new FileStream(MarkdownPath, FileMode.Open, FileAccess.Read, FileShare.Delete);
+            if (file.Length > 0)
+                return false;
+
+            File.Delete(MarkdownPath);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     /// <summary>A write that was refused has left nothing. False as well when nobody can tell.</summary>

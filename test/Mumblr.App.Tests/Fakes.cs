@@ -368,10 +368,14 @@ public sealed class FakeUpdateService : IUpdateService
     /// <summary>The folder the restarted window was told to open.</summary>
     public string? RestartedIn { get; private set; }
 
+    /// <summary>The real one does not come back from here, so what has to be done is done by now.</summary>
+    public Action? OnApply { get; set; }
+
     public bool ApplyAndRestart(string targetDirectory)
     {
         ApplyAttempts++;
         RestartedIn = targetDirectory;
+        OnApply?.Invoke();
         if (ApplyFailure is not null)
             throw ApplyFailure;
 

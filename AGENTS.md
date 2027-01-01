@@ -160,6 +160,8 @@ lines verbatim.
   `LockUndo` in `MainWindow` closes it; anything else that relies on the lock has to be tried, not assumed.
 - **`Shutdown` blocks the UI thread.** Awaiting anything there that comes back on it is a deadlock, and a
   fake that finishes synchronously hides that. Wait for a task that uses `ConfigureAwait(false)` instead.
+- **An update does not go through `Shutdown`.** Velopack ends the process from inside `ApplyAndRestart`. What has to
+  be done before the window goes is done in `InstallUpdate` as well.
 - **Settings are saved as a change, not as a config** (`SaveSetting`). The file may have moved on while
   this window was busy, and one that could not be read must not be written at all.
 - **iA Writer Quattro's bold file claims weight 400.** In one font collection with the regular it wins

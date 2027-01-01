@@ -17,6 +17,8 @@ folder, and they go to `mumblr` in your documents. **Open folder** in the `...` 
 
 The `.md` is what is on the page right now. It is empty until you have said something, and again after
 the page has been cleared, which **To herdr** does as well. What you said is in the `.raw.md` either way.
+If the page is empty when you close the window, the empty `.md` goes with it; the recording and the `.raw.md`
+stay.
 
 ## The window
 

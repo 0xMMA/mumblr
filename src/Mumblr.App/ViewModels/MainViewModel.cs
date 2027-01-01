@@ -1102,6 +1102,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SaveSetting(c => c.Updates.PreReleases = true);
         }
 
+        // The restart ends the process without Shutdown, and the next one begins a file of its own.
+        var discarded = document?.DiscardIfEmpty() == true;
+
         var problem = "The downloaded update is gone.";
         try
         {
@@ -1112,6 +1115,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             problem = $"The update could not be installed: {ex.Message}";
         }
+
+        // This window stays after all.
+        if (discarded)
+            TryFlush();
 
         // Nothing downloaded to apply: a check that failed since dropped what this was holding.
         // Returning quietly here is exactly the button that does nothing when pressed.
@@ -2694,6 +2701,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void Flush()
     {
         TakeOutsideChange();
+
+        // A stop that the closing window has overtaken. Its empty page must not bring the file back.
+        if (isClosing && editor.Text.Length == 0 && !File.Exists(DocumentPath))
+            return;
+
         document?.Flush(editor.Text);
 
         if (activeCommand is not { Status: CommandStatus.Running })
@@ -3237,6 +3249,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (activeCommand is null)
             Try(PutBackNow);
         Try(Flush);
+        document?.DiscardIfEmpty();
         Dispose();
 
         static void Try(Action step)
