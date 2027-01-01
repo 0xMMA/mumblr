@@ -26,7 +26,12 @@ public sealed class DictationClaim : IDisposable
             mutex.Dispose();
             return null;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
+        catch (UnauthorizedAccessException)
+        {
+            // It is there and not for us: a mumblr that was started as administrator.
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or WaitHandleCannotBeOpenedException)
         {
             // Nobody can be asked here, and that is no reason to refuse.
             return new DictationClaim(null);
@@ -43,7 +48,11 @@ public sealed class DictationClaim : IDisposable
             mutex.Dispose();
             return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+        catch (IOException)
         {
             return false;
         }

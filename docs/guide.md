@@ -10,8 +10,8 @@ Everything the window does, in more detail than the [README](../README.md). What
 - `dictated-<timestamp>.wav`, the audio of everything you recorded in this window
 - `dictated-<timestamp>.raw.md`, what speech-to-text produced (after the dictionary pass) and nothing
   an LLM wrote
-- `dictated-<timestamp>.missing.json`, only while a recording is without some of its text: which part, so that it
-  can be fetched later
+- `dictated-<timestamp>.missing.json`, when there is something to say about a recording: which part of its text is
+  missing, so that it can be fetched later, that there were no words in it, or that you have marked it as done
 
 Talk, press stop, record again, let Claude edit the result. The files stay on disk, where any Claude
 Code session can read them by path. Started from the taskbar or the start menu there is no current

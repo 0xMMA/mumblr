@@ -111,7 +111,18 @@ public partial class MainViewModel
     /// <summary>All of it, for the tooltip. What a server says can be a page long.</summary>
     public string LossReason => lossReason;
 
-    private string ShortReason => AsSentence(lossReason.Length <= 160 ? lossReason : lossReason[..160].TrimEnd() + "...");
+    private string ShortReason => Short(lossReason);
+
+    internal static string Short(string reason) => AsSentence(reason.Length <= 160 ? reason : reason[..160].TrimEnd() + "...");
+
+    private const string ClosedTooEarly = "mumblr was closed before the text was there";
+
+    /// <summary>Its words are on the page, and nowhere else.</summary>
+    private void KeepInMind(SttSession which)
+    {
+        if (!onThePageOnly.Contains(which))
+            onThePageOnly.Add(which);
+    }
 
     public string TranscribeAgainText => IsTranscribingAgain ? "Transcribing\u2026" : "Transcribe again";
 
@@ -173,7 +184,10 @@ public partial class MainViewModel
 
         // It failed before anything was said. Then there is nothing to be safe.
         if (!current.HasAudio)
+        {
             lost.Remove(current);
+            onThePageOnly.Remove(current);
+        }
 
         NoteWhatIsMissing();
         RefreshLoss();
@@ -183,7 +197,7 @@ public partial class MainViewModel
     /// Beside the recording, for whoever finds it when this window is gone: the list of recordings, here or in
     /// another window, next month.
     /// </summary>
-    /// <param name="inDoubt">One that may still turn out well, if there is time for it.</param>
+    /// <param name="inDoubt">One that is still running. If mumblr crashes, nobody can say afterwards how far it got.</param>
     private void NoteWhatIsMissing(SttSession? inDoubt = null)
     {
         if (document is null)
@@ -193,15 +207,20 @@ public partial class MainViewModel
         lock (wavGate)
             spoken = wavWriter?.DataBytes ?? 0;
 
-        var missing = lost.Concat(onThePageOnly).ToList();
+        var missing = lost.Union(onThePageOnly).ToList();
         if (inDoubt is not null && !missing.Contains(inDoubt))
             missing.Add(inDoubt);
+
+        string? ReasonFor(SttSession which) =>
+            which.Failure
+            ?? (onThePageOnly.Contains(which) ? "The text could not be written to the disk" : null)
+            ?? (which == inDoubt ? ClosedTooEarly : null);
 
         try
         {
             new RecordingNote
             {
-                Missing = [.. missing.OrderBy(m => m.From).Select(m => new MissingStretch(m.From, m.To, m.Failure))],
+                Missing = [.. missing.OrderBy(m => m.From).Select(m => new MissingStretch(m.From, m.To, ReasonFor(m)))],
                 NoWords = missing.Count == 0 && spoken >= Recording.LeastBytes && !File.Exists(document.RawPath),
             }.Save(document.MarkdownPath);
         }
@@ -408,10 +427,11 @@ public partial class MainViewModel
                 try
                 {
                     document.AmendRaw(spoken.Raw, words, earlier.Select(e => e.Raw), later.Select(l => l.Raw));
+                    onThePageOnly.Remove(spoken);
                 }
                 catch (Exception ex)
                 {
-                    onThePageOnly.Add(spoken);
+                    KeepInMind(spoken);
                     Warn($"The raw dictation file could not be written: {ex.Message}");
                 }
             }

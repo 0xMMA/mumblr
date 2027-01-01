@@ -130,6 +130,46 @@ public sealed class RecordingTests : IDisposable
     }
 
     [Fact]
+    public void A_note_somebody_is_reading_is_written_all_the_same()
+    {
+        // A virus scanner, which shares less than we do. Only Windows holds anybody up for it.
+        var markdown = Record("dictated-20270101-080000", 1, "Da.");
+        new RecordingNote { Done = true }.Save(markdown);
+
+        Hold();
+        new RecordingNote { NoWords = true }.Save(markdown);
+        RecordingNote.Read(markdown)!.NoWords.ShouldBeTrue();
+
+        Hold();
+        new RecordingNote().Save(markdown);
+        RecordingNote.Read(markdown).ShouldBeNull();
+        Directory.GetFiles(directory, "*.tmp").ShouldBeEmpty();
+
+        void Hold()
+        {
+            var reader = new FileStream(RecordingNote.PathFor(markdown), FileMode.Open, FileAccess.Read, FileShare.Read);
+            new Thread(() =>
+            {
+                Thread.Sleep(15);
+                reader.Dispose();
+            }).Start();
+        }
+    }
+
+    [Fact]
+    public void Text_that_cannot_be_read_is_not_text_that_is_missing()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Elsewhere a file can be read by everybody.");
+        var markdown = Record("dictated-20270101-080000", 1, "Da.");
+
+        using (new FileStream(Path.ChangeExtension(markdown, ".raw.md"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Only().State.ShouldBe(RecordingState.Complete);
+            Only().Beginning.ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
     public void A_dictation_that_is_taken_is_in_use_for_everybody_else()
     {
         var markdown = Record("dictated-20270101-080000");

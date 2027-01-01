@@ -38,9 +38,9 @@ there. What is missing stands out and can be fetched from there.
 - Deleting: `260-tidy-up`.
 
 ## Log
-- What is missing is in `dictated-<timestamp>.missing.json`, and only as long as something is. Also when a window is
-  closed in the middle of a take and its text does not come, which nobody was told until now, and as a precaution
-  while a closing window still waits for it.
+- What is missing is in `dictated-<timestamp>.missing.json`. Also when a window is closed in the middle of a take and its
+  text does not come, which nobody was told until now, and as a precaution as long as a take runs: after a crash nobody
+  can say how much of it had arrived, so all of it is offered again.
 - A take nobody spoke in gets a note as well, or it would be listed as missing. Only recordings from before this
   can be either, and the start does not count those.
 - The audio is not let go of between two takes. A player that holds the file when the next take starts would stop the

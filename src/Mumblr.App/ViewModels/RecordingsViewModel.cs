@@ -69,8 +69,7 @@ public sealed partial class RecordingsViewModel : ObservableObject
     /// <summary>A take has ended, text has arrived, or the last words are in. Only while somebody has seen the list.</summary>
     private void OnMainChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MainViewModel.IsRecording) or nameof(MainViewModel.HasLoss) or nameof(MainViewModel.IsTranscribingAgain)
-            or nameof(MainViewModel.CanTranscribeAgain) && IsOnShow)
+        if (IsOnShow && e.PropertyName is nameof(MainViewModel.IsRecording) or nameof(MainViewModel.HasLoss))
             _ = RefreshAsync();
     }
 
@@ -144,11 +143,15 @@ public sealed partial class RecordingsViewModel : ObservableObject
             return;
 
         row.Problem = string.Empty;
+        row.IsWaiting = true;
         row.IsWorking = true;
         try
         {
-            row.Problem = await Main.FetchAsync(row.Recording.MarkdownPath) ?? string.Empty;
+            var result = await Main.FetchAsync(row.Recording.MarkdownPath, () => row.IsWaiting = false);
+            row.Problem = result.Problem ?? string.Empty;
             await RefreshAsync();
+            if (result is { Problem: null, Heard: false })
+                Notice = "No words were heard in what was missing.";
         }
         finally
         {
@@ -189,6 +192,14 @@ public sealed partial class RecordingsViewModel : ObservableObject
     {
         try
         {
+            // Somebody may be fetching it over there, and would have the note of before come back.
+            using var taken = DictationClaim.TryTake(row.Recording.MarkdownPath);
+            if (taken is null)
+            {
+                Notice = "Another mumblr window has it open.";
+                return;
+            }
+
             // What is missing stays written down, for whoever changes their mind.
             var note = RecordingNote.Read(row.Recording.MarkdownPath) ?? new RecordingNote();
             (note with { Done = true }).Save(row.Recording.MarkdownPath);
@@ -242,6 +253,12 @@ public sealed partial class RecordingRow(MainViewModel main, Recording recording
     [ObservableProperty]
     private bool isWorking;
 
+    /// <summary>Behind another one: they go one after the other.</summary>
+    [ObservableProperty]
+    private bool isWaiting;
+
+    partial void OnIsWaitingChanged(bool value) => OnPropertyChanged(string.Empty);
+
     /// <summary>Why it did not work just now.</summary>
     [ObservableProperty]
     private string problem = string.Empty;
@@ -255,7 +272,10 @@ public sealed partial class RecordingRow(MainViewModel main, Recording recording
 
     private bool IsInUse => Recording.State == RecordingState.InUse && !IsWorking;
 
-    public bool IsMissing => Recording.IsMissing;
+    /// <summary>A take is running, and that its text is not there yet is how it has to be.</summary>
+    private bool IsBeingMade => IsOurs && main.IsRecording;
+
+    public bool IsMissing => Recording.IsMissing && !IsBeingMade;
 
     /// <summary>In amber: the text is not there, and nobody is fetching it.</summary>
     public bool NeedsSomebody => IsMissing && !IsWorking && !(IsOurs && main.IsTranscribingAgain);
@@ -277,17 +297,24 @@ public sealed partial class RecordingRow(MainViewModel main, Recording recording
 
     public string Beginning => Recording.Beginning;
 
-    public bool HasText => Beginning.Length > 0;
+    public bool HasText => Recording.HasText;
+
+    /// <summary>For a screen reader, which would read out the name of this class.</summary>
+    public string Name => string.Join(". ", new[] { $"{When}, {Length}", Status, Beginning }.Where(part => part.Length > 0));
 
     /// <summary>Empty where everything is as it should be: then the words speak for themselves.</summary>
     public string Status
     {
         get
         {
+            if (IsBeingMade)
+                return "Recording now";
+            if (IsWorking && IsWaiting)
+                return "Waits for the one before it.";
             if (IsWorking || (IsOurs && IsMissing && main.IsTranscribingAgain))
                 return "Transcribing it once more. A long one takes a while.";
-            if (Problem.Length > 0 && Recording.Missing.Count > 0)
-                return $"It did not work yet. {Problem}";
+            if (Problem.Length > 0)
+                return Recording.Missing.Count > 0 ? $"It did not work yet. {Problem}" : Problem;
 
             return Recording.State switch
             {
@@ -307,6 +334,9 @@ public sealed partial class RecordingRow(MainViewModel main, Recording recording
     public string? Reason => Recording.Missing.Select(m => m.Reason).FirstOrDefault(reason => !string.IsNullOrWhiteSpace(reason));
 
     public bool ShowsActions => !IsInUse && (IsSelected || IsMissing || IsWorking);
+
+    public string TranscribeTooltip => "Sends what is missing to ElevenLabs once more. The text goes "
+        + (IsOurs ? "on your page, where it belongs. It can be undone." : "into the .raw.md of this recording.");
 
     /// <summary>Ours knows more than its file: where on the page the words go.</summary>
     public bool OffersTranscribing => IsOurs ? main.HasLoss : Recording.Missing.Count > 0;

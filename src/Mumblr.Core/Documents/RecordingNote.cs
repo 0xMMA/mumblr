@@ -10,7 +10,8 @@ public sealed record MissingStretch(long From, long? To, string? Reason);
 
 /// <summary>
 /// What is not as it should be with a recording, in a file beside it: <c>dictated-&lt;timestamp&gt;.missing.json</c>.
-/// It outlives the window, so that the text can be fetched next month as well. A recording with its text has none.
+/// It outlives the window, so that the text can be fetched next month as well. A recording with its text has none,
+/// except while it is being made: nobody writes anything down after a crash.
 /// </summary>
 public sealed record RecordingNote
 {
@@ -42,8 +43,14 @@ public sealed record RecordingNote
 
         try
         {
-            if (JsonSerializer.Deserialize<RecordingNote>(File.ReadAllText(path), Json) is { } note)
+            // In nobody's way: the window it belongs to may want to write it at this moment.
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (JsonSerializer.Deserialize<RecordingNote>(file, Json) is { } note)
                 return note with { Missing = note.Missing ?? [] };
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
         }
         catch (Exception)
         {
@@ -58,9 +65,37 @@ public sealed record RecordingNote
     public void Save(string markdownPath)
     {
         var path = PathFor(markdownPath);
-        if (IsEmpty)
-            File.Delete(path);
-        else
-            File.WriteAllText(path, JsonSerializer.Serialize(this, Json));
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (IsEmpty)
+                    File.Delete(path);
+                else
+                    Replace(path, JsonSerializer.Serialize(this, Json));
+                return;
+            }
+            catch (Exception ex) when (attempt < 5 && ex is IOException or UnauthorizedAccessException)
+            {
+                // A virus scanner or a sync client, for a moment.
+                Thread.Sleep(20);
+            }
+        }
+    }
+
+    /// <summary>In one go, so that whoever reads it at this moment gets the old one or the new one and not half of it.</summary>
+    private static void Replace(string path, string text)
+    {
+        var next = path + ".tmp";
+        try
+        {
+            File.WriteAllText(next, text);
+            File.Move(next, path, overwrite: true);
+        }
+        catch (Exception)
+        {
+            File.Delete(next);
+            throw;
+        }
     }
 }

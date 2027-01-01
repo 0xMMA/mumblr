@@ -195,10 +195,11 @@ lines verbatim.
   then the last word comes back twice.
 - **The microphone is open before the connection is,** so that nobody talks to a closed one. Both engines take audio
   before `StartAsync`, and whoever ends a take waits for `engineConnecting` first.
-- **Whether text is missing is known from `.missing.json`, and only when something is.** A recording with its text has no
-  note, and one without text and without a note is from before there were notes, or silent; nobody can tell, so the start
-  does not mention it. `lost` in the window is the truth as long as it is open, and `NoteWhatIsMissing` writes it down
-  after every change to it. A new way for text to go missing has to get into `lost`.
+- **Whether text is missing is known from `.missing.json`.** A recording with its text has none, except while a take runs:
+  nobody writes anything down after a crash. One without text and without a note is from before there were notes; it may
+  have been silent, so the start does not mention it. `lost` and `onThePageOnly` are the truth as long as the window is
+  open, and `NoteWhatIsMissing` writes them down after every change. A new way for text to go missing has to get into one
+  of them. A stretch is crossed out after its text is on the disk, never before.
 - **A dictation that is open is held by a named mutex** (`DictationClaim`), not by a file: that would outlive a crash.
   Another computer on the same share does not see it.
 - **The window holds its `.wav` open from the first take on.** Letting go of it between two takes looks like the fix for

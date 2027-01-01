@@ -42,8 +42,10 @@ public sealed partial record Recording
     /// <summary>Zero when there is no audio.</summary>
     public TimeSpan Length { get; init; }
 
-    /// <summary>The first words, on one line.</summary>
+    /// <summary>The first words, on one line. Empty as well when there is text that cannot be read right now.</summary>
     public string Beginning { get; init; } = string.Empty;
+
+    public bool HasText { get; init; }
 
     public RecordingState State { get; init; }
 
@@ -96,27 +98,28 @@ public sealed partial record Recording
 
         var files = new Recording { MarkdownPath = markdownPath, Started = started };
         var bytes = WavWriter.DataBytesIn(files.WavPath);
-        var beginning = BeginningOf(files.RawPath);
-        if (bytes < LeastBytes && beginning.Length == 0)
+        var hasText = new FileInfo(files.RawPath) is { Exists: true, Length: > 0 };
+        if (bytes < LeastBytes && !hasText)
             return null;
 
         var note = RecordingNote.Read(markdownPath);
         IReadOnlyList<MissingStretch> missing =
             bytes < LeastBytes ? []
             : note?.Missing.Count > 0 ? [.. note.Missing.Where(m => m.From < bytes)]
-            : beginning.Length == 0 ? [new MissingStretch(0, null, null)]
+            : !hasText ? [new MissingStretch(0, null, null)]
             : [];
 
         return files with
         {
             Length = TimeSpan.FromSeconds(bytes / (double)PcmFormat.BytesPerSecond),
-            Beginning = beginning,
+            HasText = hasText,
+            Beginning = hasText ? BeginningOf(files.RawPath) : string.Empty,
             Missing = missing,
             State = markdownPath != ours && (DictationClaim.IsTaken(markdownPath) || IsBeingWritten(files.WavPath)) ? RecordingState.InUse
                 : missing.Count == 0 ? RecordingState.Complete
                 : note is { Done: true } ? RecordingState.Done
                 : note is { NoWords: true, Missing.Count: 0 } ? RecordingState.NoWords
-                : beginning.Length == 0 ? RecordingState.Missing
+                : !hasText ? RecordingState.Missing
                 : RecordingState.MissingInPart,
         };
     }
@@ -127,18 +130,16 @@ public sealed partial record Recording
     /// </summary>
     private static bool IsBeingWritten(string path)
     {
+        const int sharingViolation = 0x20;
         try
         {
             new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read).Dispose();
             return false;
         }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException)
+        catch (Exception ex)
         {
-            return false;
-        }
-        catch (IOException)
-        {
-            return true;
+            // Anything else is not about a window: a file that is only in the cloud, or none at all.
+            return OperatingSystem.IsWindows() && (ex.HResult & 0xFFFF) == sharingViolation;
         }
     }
 

@@ -35,7 +35,7 @@ public sealed class RecordingsTests : IDisposable
         Environment.SetEnvironmentVariable(ApiKeyProvider.PrimaryVariable, "test-key");
     }
 
-    private async Task OpenAsync(SttMode mode = SttMode.Realtime, string? microphone = "dev-1")
+    private async Task OpenAsync(SttMode mode = SttMode.Realtime, string? microphone = "dev-1", Action? atOnce = null)
     {
         var store = new ConfigStore(Path.Combine(workspace, "config.json"));
         var config = store.Load();
@@ -61,6 +61,7 @@ public sealed class RecordingsTests : IDisposable
         window.DataContext = viewModel;
         window.Show();
         viewModel.Initialize();
+        atOnce?.Invoke();
         await viewModel.MissingSearch;
         await SettleAsync();
     }
@@ -199,7 +200,7 @@ public sealed class RecordingsTests : IDisposable
 
         CloseWindow();
 
-        RecordingNote.Read(viewModel.DocumentPath)!.Missing.ShouldHaveSingleItem().Reason.ShouldBe("The window was closed before ElevenLabs had answered");
+        RecordingNote.Read(viewModel.DocumentPath)!.Missing.ShouldHaveSingleItem().Reason.ShouldBe("mumblr was closed before the text was there");
     }
 
     [AvaloniaFact]
@@ -214,15 +215,15 @@ public sealed class RecordingsTests : IDisposable
         engines.Last.StopsOffTheUiThread = true;
         engines.Last.TextOnStop = "Doch noch.";
         RecordingNote? meanwhile = null;
-        _ = Task.Delay(100, TestContext.Current.CancellationToken).ContinueWith(_ =>
+        _ = Task.Run(() =>
         {
             meanwhile = RecordingNote.Read(markdown);
             engines.Last.StopGate.SetResult();
-        }, TaskScheduler.Default);
+        }, TestContext.Current.CancellationToken);
 
         CloseWindow();
 
-        meanwhile!.Missing.ShouldBe([new MissingStretch(0, null, null)]);
+        meanwhile!.Missing.ShouldBe([new MissingStretch(0, null, "mumblr was closed before the text was there")]);
         RawOf(markdown).ShouldBe("Doch noch.");
         RecordingNote.Read(markdown).ShouldBeNull();
     }
@@ -260,6 +261,70 @@ public sealed class RecordingsTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task A_window_that_could_not_wait_any_longer_notes_it()
+    {
+        await OpenAsync();
+        await PressRecordAsync();
+        Say(1);
+        engines.Last!.StopGate = new TaskCompletionSource();
+        viewModel.WaitsAtClosing = TimeSpan.FromMilliseconds(50);
+
+        CloseWindow();
+
+        RecordingNote.Read(viewModel.DocumentPath)!.Missing.ShouldBe([new MissingStretch(0, Recording.LeastBytes, "mumblr was closed before the text was there")]);
+    }
+
+    [AvaloniaTheory]
+    [InlineData("silent")]
+    [InlineData("good")]
+    [InlineData("lost")]
+    public async Task A_crash_in_a_later_take_does_not_go_unnoticed(string first)
+    {
+        // Nothing runs after a crash, so the files have to say it while it is still going well.
+        await OpenAsync(SttMode.Batch);
+        if (first == "lost")
+        {
+            await PressRecordAsync();
+            Say(1);
+            engines.Last!.FailureRaisedOnStop = new InvalidOperationException("Weg");
+            await PressRecordAsync();
+        }
+        else
+        {
+            await PressRecordAsync();
+            Say(1);
+            engines.Last!.TextOnStop = first == "good" ? "Der erste." : null;
+            await PressRecordAsync();
+            Recording.Read(viewModel.DocumentPath, viewModel.DocumentPath)!.IsMissing.ShouldBeFalse();
+        }
+
+        await PressRecordAsync();
+        Say(2);
+
+        var found = Recording.Read(viewModel.DocumentPath, viewModel.DocumentPath)!;
+        found.IsMissing.ShouldBeTrue();
+        found.Missing[^1].ShouldBe(new MissingStretch(Recording.LeastBytes, null, "mumblr was closed before the text was there"));
+        found.Missing.Count.ShouldBe(first == "lost" ? 2 : 1);
+    }
+
+    [AvaloniaFact]
+    public async Task Words_the_disk_did_not_take_are_not_silence()
+    {
+        await OpenAsync();
+        await PressRecordAsync();
+        Say(1);
+        var raw = Path.ChangeExtension(viewModel.DocumentPath, ".raw.md");
+        Directory.CreateDirectory(raw);
+        engines.Last!.Commit("Nur auf der Seite.");
+        await SettleAsync();
+        await PressRecordAsync();
+        Directory.Delete(raw);
+
+        window.Text.ShouldBe("Nur auf der Seite.");
+        RecordingNote.Read(viewModel.DocumentPath)!.Missing.ShouldBe([new MissingStretch(0, Recording.LeastBytes, "The text could not be written to the disk")]);
+    }
+
+    [AvaloniaFact]
     public async Task A_take_nobody_spoke_in_is_not_called_missing()
     {
         await OpenAsync();
@@ -272,7 +337,7 @@ public sealed class RecordingsTests : IDisposable
         var row = (await ListAsync()).Rows.ShouldHaveSingleItem();
         row.Status.ShouldBe("No words were heard in it");
         row.NeedsSomebody.ShouldBeFalse();
-        viewModel.StatusMessage.ShouldNotContain("no text yet");
+        viewModel.StatusMessage.ShouldNotContain("missing");
     }
 
     // ---------------------------------------------------------------- fetching
@@ -303,6 +368,64 @@ public sealed class RecordingsTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task One_whose_text_could_not_be_written_is_not_forgotten_over_the_next()
+    {
+        // It was paid for, and would have been gone without a word.
+        var markdown = Record("20261231-100000", seconds: 3);
+        var raw = Path.ChangeExtension(markdown, ".raw.md");
+        var (first, second) = (new MissingStretch(0, 32000, null), new MissingStretch(64000, null, null));
+        new RecordingNote { Missing = [first, second] }.Save(markdown);
+        await OpenAsync();
+        var list = await ListAsync();
+        var calls = 0;
+        engines.ClipAnswer = _ =>
+        {
+            if (++calls == 1)
+            {
+                Directory.CreateDirectory(raw);
+                return "Der Anfang.";
+            }
+
+            Directory.Delete(raw);
+            return "Das Ende.";
+        };
+
+        await list.TranscribeAgainCommand.ExecuteAsync(list.Rows[0]);
+
+        RawOf(markdown).ShouldBe("Das Ende.");
+        RecordingNote.Read(markdown)!.Missing.ShouldBe([first]);
+        list.Rows[0].Status.ShouldStartWith("It did not work yet.");
+        list.Rows[0].NeedsSomebody.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task They_go_one_after_the_other()
+    {
+        Record("20261231-100000");
+        Record("20261231-110000");
+        await OpenAsync();
+        var list = await ListAsync();
+        engines.ClipGate = new TaskCompletionSource();
+        engines.ClipText = "Da.";
+
+        var both = Task.WhenAll(list.TranscribeAgainCommand.ExecuteAsync(list.Rows[0]), list.TranscribeAgainCommand.ExecuteAsync(list.Rows[1]));
+        for (var i = 0; i < 100 && engines.Clips.Count == 0; i++)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+            await SettleAsync();
+        }
+
+        list.Rows[0].Status.ShouldStartWith("Transcribing it once more.");
+        list.Rows[1].Status.ShouldBe("Waits for the one before it.");
+        engines.Clips.Count.ShouldBe(1);
+
+        engines.ClipGate.SetResult();
+        await both;
+        engines.Clips.Count.ShouldBe(2);
+        list.Rows.ShouldAllBe(row => row.Status == string.Empty);
+    }
+
+    [AvaloniaFact]
     public async Task One_without_words_in_it_is_done()
     {
         var markdown = Record("20261231-100000");
@@ -313,6 +436,7 @@ public sealed class RecordingsTests : IDisposable
         await list.TranscribeAgainCommand.ExecuteAsync(list.Rows[0]);
 
         list.Rows[0].Status.ShouldBe("No words were heard in it");
+        list.Footer.ShouldBe("No words were heard in what was missing.");
         RecordingNote.Read(markdown)!.NoWords.ShouldBeTrue();
         File.Exists(Path.ChangeExtension(markdown, ".raw.md")).ShouldBeFalse();
     }
@@ -370,6 +494,42 @@ public sealed class RecordingsTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task A_take_that_is_running_is_not_missing()
+    {
+        await OpenAsync();
+        await PressRecordAsync();
+        Say(1);
+        var list = await ListAsync();
+
+        var row = list.Rows.ShouldHaveSingleItem();
+        row.Status.ShouldBe("Recording now");
+        row.NeedsSomebody.ShouldBeFalse();
+        list.Summary.ShouldBe("1 recording");
+    }
+
+    [AvaloniaFact]
+    public async Task What_is_fetched_in_the_window_shows_in_the_open_list()
+    {
+        await OpenAsync();
+        await LoseTakeAsync();
+        window.ShowRecordings();
+        var list = await ListAsync();
+        await SettleAsync();
+        await list.RefreshAsync();
+        list.Rows[0].Status.ShouldBe("No text yet");
+
+        engines.ClipText = "Da.";
+        await viewModel.TranscribeAgainCommand.ExecuteAsync(null);
+        for (var i = 0; i < 100 && list.Rows[0].Status != "This window"; i++)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+            await SettleAsync();
+        }
+
+        list.Rows[0].Status.ShouldBe("This window");
+    }
+
+    [AvaloniaFact]
     public async Task What_another_window_has_open_cannot_be_touched()
     {
         await OpenAsync();
@@ -382,7 +542,7 @@ public sealed class RecordingsTests : IDisposable
         row.Status.ShouldBe("Open in another window");
         list.Selected = row;
         row.ShowsActions.ShouldBeFalse();
-        (await viewModel.FetchAsync(theirs)).ShouldBe("Another mumblr window has it open.");
+        (await viewModel.FetchAsync(theirs)).Problem.ShouldBe("Another mumblr window has it open.");
         engines.Clips.ShouldBeEmpty();
     }
 
@@ -419,9 +579,44 @@ public sealed class RecordingsTests : IDisposable
 
         await list.MarkAsDoneCommand.ExecuteAsync(list.Rows[0]);
         list.Rows[0].Status.ShouldBe("Part of the text is missing, marked as done");
+
+        engines.ClipFailure = new InvalidOperationException("Kein Netz");
+        await list.TranscribeAgainCommand.ExecuteAsync(list.Rows[0]);
+        engines.Clips.ShouldHaveSingleItem().Length.ShouldBe(32000);
+        list.Rows[0].Status.ShouldBe("It did not work yet. Kein Netz.");
+        list.Rows[0].NeedsSomebody.ShouldBeFalse("that it did not work makes it no less done");
+    }
+
+    [AvaloniaFact]
+    public async Task It_stays_done_when_only_a_part_of_it_came()
+    {
+        var markdown = Record("20261231-100000", "Der Anfang.", seconds: 3);
+        new RecordingNote { Missing = [new MissingStretch(0, 32000, null), new MissingStretch(64000, null, null)], Done = true }.Save(markdown);
+        await OpenAsync();
+        var list = await ListAsync();
+        var calls = 0;
+        engines.ClipAnswer = _ => ++calls == 1 ? "Die Mitte." : throw new InvalidOperationException("Kein Netz");
+
         await list.TranscribeAgainCommand.ExecuteAsync(list.Rows[0]);
 
-        engines.Clips.ShouldHaveSingleItem().Length.ShouldBe(32000);
+        var note = RecordingNote.Read(markdown)!;
+        note.Missing.Count.ShouldBe(1);
+        note.Done.ShouldBeTrue();
+        list.Rows[0].NeedsSomebody.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task What_is_being_fetched_over_there_is_not_marked_as_done_here()
+    {
+        var markdown = Record("20261231-100000");
+        await OpenAsync();
+        var list = await ListAsync();
+
+        using (DictationClaim.TryTake(markdown))
+            await list.MarkAsDoneCommand.ExecuteAsync(list.Rows[0]);
+
+        RecordingNote.Read(markdown).ShouldBeNull();
+        list.Notice.ShouldBe("Another mumblr window has it open.");
     }
 
     // ---------------------------------------------------------------- what else one does with it
@@ -471,8 +666,8 @@ public sealed class RecordingsTests : IDisposable
     // ---------------------------------------------------------------- the start
 
     [AvaloniaTheory]
-    [InlineData(1, "A recording in this folder has no text yet. See Recordings in the ... menu.")]
-    [InlineData(2, "2 recordings in this folder have no text yet. See Recordings in the ... menu.")]
+    [InlineData(1, "Text is missing from a recording in this folder. See Recordings in the ... menu.")]
+    [InlineData(2, "Text is missing from 2 recordings in this folder. See Recordings in the ... menu.")]
     public async Task A_start_says_once_that_something_is_missing(int count, string message)
     {
         for (var i = 0; i < count; i++)
@@ -495,7 +690,43 @@ public sealed class RecordingsTests : IDisposable
         viewModel.IsWarning.ShouldBeTrue();
     }
 
+    [AvaloniaFact]
+    public async Task And_not_to_somebody_who_is_talking_already()
+    {
+        new RecordingNote { Missing = [new MissingStretch(0, null, null)] }.Save(Record("20261231-100000"));
+
+        await OpenAsync(atOnce: () => _ = viewModel.ToggleRecordingCommand.ExecuteAsync(null));
+
+        viewModel.IsRecording.ShouldBeTrue();
+        viewModel.StatusMessage.ShouldNotContain("missing");
+    }
+
     // ---------------------------------------------------------------- the window
+
+    [AvaloniaFact]
+    public async Task The_keyboard_gets_to_every_button_and_a_row_has_a_name()
+    {
+        Record("20261231-100000");
+        await OpenAsync();
+        var listWindow = window.ShowRecordings()!;
+        var list = (RecordingsViewModel)listWindow.DataContext!;
+        await list.RefreshAsync();
+        await SettleAsync();
+        listWindow.UpdateLayout();
+        var item = listWindow.GetVisualDescendants().OfType<ListBoxItem>().Single();
+
+        Avalonia.Automation.AutomationProperties.GetName(item).ShouldBe($"{list.Rows[0].When}, 0:01. No text yet");
+
+        item.Focus();
+        var reached = new List<object?>();
+        for (var i = 0; i < 4; i++)
+        {
+            listWindow.KeyPressQwerty(PhysicalKey.Tab, RawInputModifiers.None);
+            reached.Add((listWindow.FocusManager!.GetFocusedElement() as Button)?.Content);
+        }
+
+        reached.ShouldBe(["Transcribe again", "Play", "Mark as done", "Open folder"]);
+    }
 
     [AvaloniaFact]
     public async Task The_list_opens_once_follows_what_happens_and_closes_with_escape()

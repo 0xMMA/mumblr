@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Mumblr.Core.Audio;
 using Mumblr.Core.Commands;
@@ -9,6 +10,10 @@ using Mumblr.Core.State;
 using Mumblr.Core.Stt;
 
 namespace Mumblr.App.ViewModels;
+
+/// <param name="Problem">What went wrong, or null.</param>
+/// <param name="Heard">There were words in it.</param>
+internal sealed record FetchResult(string? Problem, bool Heard = false);
 
 /// <summary>What the list of recordings needs from the window it belongs to: the key, the page and the clipboard.</summary>
 public sealed partial class MainViewModel
@@ -46,9 +51,7 @@ public sealed partial class MainViewModel
         if (count == 0 || IsWarning || isClosing || machine.State != SessionState.Idle || recordingStart is not null)
             return;
 
-        Inform(count == 1
-            ? "A recording in this folder has no text yet. See Recordings in the ... menu."
-            : $"{count} recordings in this folder have no text yet. See Recordings in the ... menu.");
+        Inform($"Text is missing from {(count == 1 ? "a recording" : $"{count} recordings")} in this folder. See Recordings in the ... menu.");
     }
 
     /// <summary>
@@ -61,36 +64,44 @@ public sealed partial class MainViewModel
             return;
 
         EndSession();
-        if (!its.HasAudio)
-            return;
-
         var failure = its.Reported
             ?? (engineStop.IsFaulted ? engineStop.Exception!.GetBaseException().Message : null)
-            ?? (!engineStop.IsCompleted ? "The window was closed before the text was there" : null)
-            ?? (!engineConnecting.IsCompleted && document?.RawText == its.RawBefore ? "The window was closed before ElevenLabs had answered" : null);
+            ?? (!engineStop.IsCompleted || (!engineConnecting.IsCompleted && document?.RawText == its.RawBefore) ? ClosedTooEarly : null);
         if (failure is not null)
             LoseSession(its, failure);
     }
 
+    private const string WaitForTheText = "A recording is being transcribed again. Update when its text is there.";
+
+    /// <summary>An hour of sound is over a hundred megabytes, and ElevenLabs refuses too many at once.</summary>
+    private readonly SemaphoreSlim oneAtATime = new(1);
+
     /// <summary>
     /// The text of a recording no window has open, into its own <c>.raw.md</c>. Each stretch is crossed out as soon as
-    /// it is there, so that one that fails does not make the others be paid for twice.
+    /// its text is on the disk, and not before: one that fails must neither be forgotten nor make the others be paid
+    /// for twice.
     /// </summary>
-    /// <returns>What went wrong, or null.</returns>
-    internal async Task<string?> FetchAsync(string markdownPath)
+    /// <param name="begins">It is its turn.</param>
+    internal async Task<FetchResult> FetchAsync(string markdownPath, Action? begins = null)
     {
         using var taken = DictationClaim.TryTake(markdownPath);
         if (taken is null)
-            return "Another mumblr window has it open.";
+            return new("Another mumblr window has it open.");
 
         fetching++;
-        string? failure = null;
+        var itsTurn = false;
+        string? problem = null;
+        var heard = false;
         try
         {
+            await oneAtATime.WaitAsync(rescueCancellation.Token);
+            itsTurn = true;
+            begins?.Invoke();
+
             // As it is now: another window may have been faster.
-            var recording = await Task.Run(() => Recording.Read(markdownPath, ours: markdownPath));
+            var (recording, note) = await Task.Run(() => (Recording.Read(markdownPath, ours: markdownPath), RecordingNote.Read(markdownPath)));
             if (recording is null)
-                return "It is not there any more.";
+                return new("It is not there any more.");
 
             var options = SttSessionOptionsFactory.ForRecording(config, SttMode.Batch);
             var missing = recording.Missing.ToList();
@@ -104,35 +115,50 @@ public sealed partial class MainViewModel
 
                     var words = postProcessor.Apply(
                         await engineFactory.CreateClipTranscriber().TranscribeAsync(pcm, options, rescueCancellation.Token)).Trim();
-                    missing.Remove(stretch);
-                    await Task.Run(() =>
+                    if (words.Length > 0)
                     {
-                        if (words.Length > 0)
-                            RawFile.AppendParagraph(recording.RawPath, words);
-                        new RecordingNote { Missing = missing, NoWords = missing.Count == 0 && !File.Exists(recording.RawPath) }.Save(markdownPath);
-                    });
+                        await Task.Run(() => RawFile.AppendParagraph(recording.RawPath, words));
+                        heard = true;
+                    }
+
+                    missing.Remove(stretch);
+                }
+                catch (Exception ex) when (!rescueCancellation.IsCancellationRequested)
+                {
+                    problem ??= Short(ex.Message);
+                    continue;
+                }
+
+                try
+                {
+                    await Task.Run(() => new RecordingNote
+                    {
+                        Missing = missing,
+                        NoWords = missing.Count == 0 && !File.Exists(recording.RawPath),
+                        Done = missing.Count > 0 && note is { Done: true },
+                    }.Save(markdownPath));
                 }
                 catch (Exception ex)
                 {
-                    failure ??= rescueCancellation.IsCancellationRequested ? "The window was closed." : AsSentence(ex.Message);
-                    if (rescueCancellation.IsCancellationRequested)
-                        break;
+                    // The next one writes it again. After the last one it is offered once more, and somebody should know why.
+                    problem ??= $"The text has come, but not that it is there: {Short(ex.Message)}";
                 }
             }
         }
         catch (Exception ex)
         {
-            failure = AsSentence(ex.Message);
+            problem = rescueCancellation.IsCancellationRequested ? "The window was closed." : Short(ex.Message);
         }
         finally
         {
             fetching--;
+            if (itsTurn)
+                oneAtATime.Release();
         }
 
-        // That it is being transcribed, when somebody wanted to update.
-        if (!IsFetching)
+        if (!IsFetching && StatusMessage == WaitForTheText)
             ClearCommandWarning();
-        return failure;
+        return new(problem, heard);
     }
 
     /// <summary>At the end of the page, where it is in nobody's way. False while somebody is writing there.</summary>
@@ -175,7 +201,8 @@ public sealed partial class MainViewModel
                 CheckpointWav();
 
             DropPlayedCopy();
-            var copy = Path.Combine(Directory.CreateTempSubdirectory("mumblr-").FullName, Path.GetFileName(path));
+            SweepPlayedCopies();
+            var copy = Path.Combine(Directory.CreateTempSubdirectory(CopiesAreIn).FullName, Path.GetFileName(path));
             playedCopy = copy;
             await Task.Run(() =>
             {
@@ -200,9 +227,28 @@ public sealed partial class MainViewModel
         }
         catch (Exception)
         {
-            // It is still being played. The temporary files are cleared by the system some day.
+            // It is still being played. SweepPlayedCopies gets it some other day.
         }
 
         playedCopy = null;
+    }
+
+    private const string CopiesAreIn = "mumblr-play-";
+
+    /// <summary>The ones a player was still holding when their window closed. What somebody has said should not lie around.</summary>
+    private static void SweepPlayedCopies()
+    {
+        foreach (var old in new DirectoryInfo(Path.GetTempPath()).EnumerateDirectories(CopiesAreIn + "*"))
+        {
+            try
+            {
+                if (old.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-1))
+                    old.Delete(recursive: true);
+            }
+            catch (Exception)
+            {
+                // Somebody else's, or still open.
+            }
+        }
     }
 }

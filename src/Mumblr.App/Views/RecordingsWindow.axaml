@@ -30,7 +30,13 @@
 
             <ListBox Name="List" Classes="recordings" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}"
                      IsVisible="{Binding !IsEmpty}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     KeyboardNavigation.TabNavigation="Continue"
                      AutomationProperties.Name="Recordings">
+                <ListBox.Styles>
+                    <Style Selector="ListBoxItem" x:DataType="vm:RecordingRow">
+                        <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+                    </Style>
+                </ListBox.Styles>
                 <ListBox.ItemTemplate>
                     <DataTemplate x:DataType="vm:RecordingRow">
                         <StackPanel Spacing="3">
@@ -38,7 +44,7 @@
                                 <TextBlock Text="{Binding When}" FontWeight="SemiBold" />
                                 <TextBlock Grid.Column="1" Classes="quiet" Text="{Binding Length}" VerticalAlignment="Center" />
                             </Grid>
-                            <TextBlock Classes="words" Text="{Binding Beginning}" IsVisible="{Binding HasText}" />
+                            <TextBlock Classes="words" Text="{Binding Beginning}" IsVisible="{Binding Beginning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                             <TextBlock Classes="quiet" Classes.needy="{Binding NeedsSomebody}" TextWrapping="Wrap"
                                        Text="{Binding Status}" IsVisible="{Binding HasStatus}" ToolTip.Tip="{Binding Reason}" />
                             <WrapPanel IsVisible="{Binding ShowsActions}">
@@ -46,7 +52,7 @@
                                         IsVisible="{Binding OffersTranscribing}" IsEnabled="{Binding CanTranscribe}"
                                         Command="{Binding $parent[Window].((vm:RecordingsViewModel)DataContext).TranscribeAgainCommand}"
                                         CommandParameter="{Binding}"
-                                        ToolTip.Tip="Sends what is missing to ElevenLabs once more. The text goes into the .raw.md of this recording." />
+                                        ToolTip.Tip="{Binding TranscribeTooltip}" />
                                 <Button Theme="{StaticResource PlainButton}" Classes="small outlined" Content="Play"
                                         IsVisible="{Binding HasAudio}"
                                         Command="{Binding $parent[Window].((vm:RecordingsViewModel)DataContext).PlayCommand}"

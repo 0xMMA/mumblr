@@ -1076,7 +1076,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (IsTranscribingAgain || IsFetching)
         {
             UpdateActivity = UpdateActivity.None;
-            WarnAboutCommand("A recording is being transcribed again. Update when its text is there.");
+            WarnAboutCommand(WaitForTheText);
             return;
         }
 
@@ -1217,6 +1217,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // take seconds, or not come to an end at all.
             PrepareEngine();
             capture.Start(device.Id);
+            NoteWhatIsMissing(session);
             machine.TryStartRecording();
             take.Restart();
             RefreshState();
@@ -1529,6 +1530,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 // Through the latch, not straight to the status line: informing at the end of the
                 // recording would otherwise erase the only trace that raw is now incomplete.
                 FailRecording($"The raw dictation file could not be written: {ex.Message}");
+                if (session is { } unwritten)
+                    KeepInMind(unwritten);
             }
         }
 
@@ -1982,6 +1985,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 PrepareEngine();
                 if (SelectedDevice is not null)
                     capture.Start(SelectedDevice.Id);
+                NoteWhatIsMissing(session);
 
                 if (!IsWarning)
                     Inform("Recording resumed.");
@@ -3209,6 +3213,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private bool warningIsAboutCommand;
 
+    /// <summary>A seam: nobody wants to sit that out in a test.</summary>
+    internal TimeSpan? WaitsAtClosing { get; set; }
+
     /// <summary>Answered by the next one that arrives, for the same reason.</summary>
     private bool warningIsAboutHerdr;
 
@@ -3241,15 +3248,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             engineStop = Task.Run(() => current.StopAsync());
         }
 
-        // What is there already, in case Windows is signing out and does not wait for the rest.
+        // What is there already, in case Windows is signing out and does not wait for the rest. That the take has no
+        // text yet has been noted since it began.
         var unfinished = session is { To: null } ? session : null;
         Try(Flush);
-        if (unfinished is not null)
-            Try(() => NoteWhatIsMissing(unfinished));
 
         // Realtime owes at most the last words. Batch owes the whole take: it is uploaded only now, and
         // the window is gone by this point, so nobody is kept waiting for it.
-        Try(() => engineStop.Wait(TimeSpan.FromSeconds(SelectedSttMode == SttMode.Batch ? 60 : 6)));
+        Try(() => engineStop.Wait(WaitsAtClosing ?? TimeSpan.FromSeconds(SelectedSttMode == SttMode.Batch ? 60 : 6)));
         Try(DrainSegments);
         Try(() => EndUnfinished(unfinished));
 
