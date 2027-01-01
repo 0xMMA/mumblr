@@ -214,12 +214,7 @@ public sealed class ZenModeTests : IDisposable
         }
 
         ShouldFit();
-        var starting = engines.NextStart = new();
-        var recording = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
-        viewModel.RecordButtonText.ShouldBe("Starting");
-        ShouldFit();
-        starting.SetResult();
-        await recording;
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
         ShouldFit();
 
         engines.Last!.Commit("Der Text.");

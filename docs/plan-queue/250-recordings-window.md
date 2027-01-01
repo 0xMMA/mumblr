@@ -21,10 +21,13 @@ there. What is missing stands out and can be fetched from there.
       it can be copied or taken onto the page.
 - [ ] What is missing survives the window: the stretches that failed are written down beside the recording when
       they fail, and crossed out when they have been fetched.
-- [ ] Recordings from before this, which have no such note: a `.wav` with audio in it and no `.raw.md` counts as
-      missing.
+- [ ] Recordings from before this, which have no such note: a `.wav` with audio in it and no `.raw.md` is shown as
+      without text, which it may be because nothing was said. One that has been fetched and had no words in it is
+      written down as done, and any row can be marked as done by hand, so that nothing is missing forever.
 - [ ] A recording another mumblr window is still writing is shown as running and cannot be touched.
 - [ ] A start in a folder with something missing says so once, quietly.
+- [ ] The audio can be played from the list, or at least opened by any player, also while its window is open: on
+      Windows a program that does not share writing is refused as long as mumblr holds the file.
 - [ ] A few hundred files open without a wait.
 
 ## Decisions

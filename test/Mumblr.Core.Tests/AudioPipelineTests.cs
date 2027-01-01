@@ -139,6 +139,68 @@ public class PcmDownmixerTests
 
 public class WavWriterTests
 {
+    /// <summary>Takes so many bytes and then no more, the last write in part, as a full disk does.</summary>
+    private sealed class SmallDisk : MemoryStream
+    {
+        public long Room { get; set; } = long.MaxValue;
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            var fits = (int)Math.Min(buffer.Length, Math.Max(0, Room - Position));
+            base.Write(buffer[..fits]);
+            if (fits < buffer.Length)
+                throw new IOException("full");
+        }
+    }
+
+    [Fact]
+    public void A_write_that_failed_half_way_leaves_nothing_behind()
+    {
+        var disk = new SmallDisk();
+        using (var writer = new WavWriter(disk, ownsStream: false))
+        {
+            writer.Write([1, 1, 1, 1]);
+            disk.Room = disk.Length + 3;
+            Should.Throw<IOException>(() => writer.Write([2, 2, 2, 2]));
+            disk.Room = long.MaxValue;
+            writer.Write([3, 3]);
+            writer.DataBytes.ShouldBe(6);
+        }
+
+        disk.ToArray()[44..50].ShouldBe([1, 1, 1, 1, 3, 3]);
+    }
+
+    [Fact]
+    public void A_header_that_failed_does_not_get_the_next_words_written_over_it()
+    {
+        var disk = new SmallDisk();
+        using var writer = new WavWriter(disk, ownsStream: false);
+        writer.Write([1, 1]);
+        disk.Room = 10;
+        Should.Throw<IOException>(writer.Checkpoint);
+        disk.Room = long.MaxValue;
+        writer.Write([2, 2]);
+
+        disk.ToArray()[..4].ShouldBe("RIFF"u8.ToArray());
+        disk.ToArray()[44..].ShouldBe([1, 1, 2, 2]);
+    }
+
+    [Fact]
+    public void Of_a_stretch_that_is_not_all_there_it_reads_what_there_is()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllBytes(path, [.. new byte[44], 1, 1, 2, 2, 3]);
+            WavWriter.ReadPcm(path, 2, 100).ShouldBe([2, 2]);
+            WavWriter.ReadPcm(path, 50, 100).ShouldBeEmpty();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void Writes_a_riff_header_for_16k_mono_pcm16()
     {
@@ -216,12 +278,16 @@ public class WavWriterTests
         using var stream = new MemoryStream();
         using var writer = new WavWriter(stream, ownsStream: false);
 
-        for (var second = 0; second < 12; second++)
+        for (var second = 1; second <= 12; second++)
+        {
             writer.Write(new byte[PcmFormat.BytesPerSecond]);
 
-        // Nobody has closed it.
-        BitConverter.ToInt32(stream.ToArray(), 40).ShouldBe(10 * PcmFormat.BytesPerSecond);
-        stream.Length.ShouldBe(44 + (12 * PcmFormat.BytesPerSecond));
+            // Nobody has closed it, and what the header does not know of is not played.
+            stream.Length.ShouldBe(44 + (second * PcmFormat.BytesPerSecond));
+            var known = BitConverter.ToInt32(stream.ToArray(), 40);
+            known.ShouldBeGreaterThan(0);
+            (second - (known / PcmFormat.BytesPerSecond)).ShouldBeLessThan(5);
+        }
     }
 
     private static byte[] ReadShared(string path)

@@ -18,6 +18,7 @@ namespace Mumblr.Core.Tests;
 public sealed class FakeElevenLabsServer : IAsyncDisposable
 {
     private readonly WebApplication app;
+    private readonly TaskCompletionSource closing = new();
 
     private FakeElevenLabsServer(WebApplication app, string baseUrl)
     {
@@ -62,6 +63,9 @@ public sealed class FakeElevenLabsServer : IAsyncDisposable
 
     /// <summary>Drops the line at the goodbye instead of returning it, as the real one does now and then.</summary>
     public bool HangsUp { get; set; }
+
+    /// <summary>Takes the call and then neither reads nor answers: a line that has stalled.</summary>
+    public bool Stalls { get; set; }
 
     public static async Task<FakeElevenLabsServer> StartAsync()
     {
@@ -113,6 +117,14 @@ public sealed class FakeElevenLabsServer : IAsyncDisposable
 
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             await Send(socket, """{"message_type":"session_started","session_id":"test"}""");
+
+            if (current.Stalls)
+            {
+                // Not until the client hangs up: with the line full of what nobody reads, that does not get here.
+                await current.closing.Task;
+                context.Abort();
+                return;
+            }
 
             var buffer = new byte[64 * 1024];
             var replied = false;
@@ -169,6 +181,7 @@ public sealed class FakeElevenLabsServer : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        closing.TrySetResult();
         await app.StopAsync();
         await app.DisposeAsync();
     }

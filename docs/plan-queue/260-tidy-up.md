@@ -13,9 +13,10 @@ the list of recordings there should be a way to get rid of one, of everything ol
 - [ ] In the recordings window: delete one, delete all older than a week, delete all. Before the last two it says
       how many there are and how much space they take.
 - [ ] Everything goes to the recycle bin, not away for good.
-- [ ] A recording whose text is missing is left out of "older than a week", and "all" names it first.
-- [ ] Only files mumblr has written are touched: `dictated-<timestamp>` with its own endings. In a repository the folder
-      belongs to somebody else.
+- [ ] A recording whose text is missing, and is not marked as done, is left out of "older than a week", and "all" names it first.
+- [ ] Only files mumblr has written are touched: `dictated-<timestamp>`, also with the `-1` of a second one in the same
+      second, with its own endings and the note of `250-recordings-window` about what is missing. In a repository the
+      folder belongs to somebody else.
 - [ ] Nothing of a window that is still open, this one or another.
 - [ ] The empty `.md` files from before `240-no-empty-files` go along with what they belong to.
 

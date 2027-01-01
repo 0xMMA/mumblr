@@ -102,6 +102,13 @@ public class BatchSttProtocolTests
     }
 
     [Fact]
+    public void A_long_recording_has_more_time()
+    {
+        ElevenLabsBatchSttEngine.TimeFor(0).ShouldBe(TimeSpan.FromMinutes(5));
+        ElevenLabsBatchSttEngine.TimeFor(3600L * PcmFormat.BytesPerSecond).ShouldBeGreaterThan(TimeSpan.FromMinutes(30));
+    }
+
+    [Fact]
     public async Task A_full_session_emits_the_text_on_stop()
     {
         await using var server = await FakeElevenLabsServer.StartAsync();
@@ -111,8 +118,9 @@ public class BatchSttProtocolTests
         var committed = new List<string>();
         engine.SegmentCommitted += committed.Add;
 
-        await engine.StartAsync(Options(server.BaseUrl));
+        // The microphone is open before the session is.
         await engine.PushAudioAsync(new byte[1600]);
+        await engine.StartAsync(Options(server.BaseUrl));
         await engine.PushAudioAsync(new byte[1600]);
         committed.ShouldBeEmpty();
 
@@ -221,6 +229,69 @@ public class RealtimeSttProtocolTests
         Convert.FromBase64String(chunks[0].GetProperty("audio_base_64").GetString()!).Length.ShouldBe(3200);
         chunks[0].GetProperty("sample_rate").GetInt32().ShouldBe(PcmFormat.SampleRate);
         chunks[0].GetProperty("commit").GetBoolean().ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task What_was_said_while_connecting_goes_first()
+    {
+        await using var server = await FakeElevenLabsServer.StartAsync();
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key");
+
+        await engine.PushAudioAsync(Enumerable.Repeat((byte)1, 5000).ToArray());
+        await engine.StartAsync(Options(server.BaseUrl));
+        await engine.PushAudioAsync(Enumerable.Repeat((byte)2, 3000).ToArray());
+        await engine.StopAsync();
+
+        server.RealtimeMessages
+            .SelectMany(m => Convert.FromBase64String(m.GetProperty("audio_base_64").GetString()!))
+            .ShouldBe([.. Enumerable.Repeat((byte)1, 5000), .. Enumerable.Repeat((byte)2, 3000)]);
+    }
+
+    [Fact]
+    public async Task Stopped_right_after_connecting_nothing_of_it_is_missing()
+    {
+        await using var server = await FakeElevenLabsServer.StartAsync();
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key");
+
+        await engine.PushAudioAsync(new byte[8000]);
+        await engine.StartAsync(Options(server.BaseUrl));
+        await engine.StopAsync();
+
+        server.RealtimeMessages.Sum(m => Convert.FromBase64String(m.GetProperty("audio_base_64").GetString()!).Length).ShouldBe(8000);
+        server.RealtimeMessages.Count(m => m.GetProperty("commit").GetBoolean()).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task A_line_that_has_stalled_does_not_hold_the_stop()
+    {
+        await using var server = await FakeElevenLabsServer.StartAsync();
+        server.Stalls = true;
+        await using var engine = new ElevenLabsRealtimeSttEngine(() => "test-key") { SendWithin = TimeSpan.FromMilliseconds(300) };
+        var failed = new List<string>();
+        engine.Failed += ex => failed.Add(ex.Message);
+        var token = TestContext.Current.CancellationToken;
+
+        // More than the network takes in on its own, so that the send hangs and keeps the line to itself.
+        await engine.StartAsync(Options(server.BaseUrl), token);
+        _ = engine.PushAudioAsync(new byte[30_000_000], token);
+        await engine.StopAsync(token).WaitAsync(TimeSpan.FromSeconds(10), token);
+
+        failed.ShouldHaveSingleItem().ShouldBe("The last words did not arrive");
+    }
+
+    [Fact]
+    public async Task A_line_that_is_dead_is_noticed_during_the_take()
+    {
+        await using var server = await FakeElevenLabsServer.StartAsync();
+        server.Stalls = true;
+        await using var engine = new ElevenLabsRealtimeSttEngine(
+            () => "test-key", () => ElevenLabsRealtimeSttEngine.CreateSocket(TimeSpan.FromMilliseconds(100)));
+        var failed = new TaskCompletionSource<Exception>();
+        engine.Failed += ex => failed.TrySetResult(ex);
+        var token = TestContext.Current.CancellationToken;
+
+        await engine.StartAsync(Options(server.BaseUrl), token);
+        (await failed.Task.WaitAsync(TimeSpan.FromSeconds(10), token)).ShouldNotBeNull();
     }
 
     [Fact]

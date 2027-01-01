@@ -44,6 +44,11 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
     /// <summary>The server answers the stop, if only with an error, so silence means that the end is missing.</summary>
     internal TimeSpan AnswerWithin { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>What was said just before the stop has to be gone by then, and what has piled up before it.</summary>
+    internal TimeSpan SendWithin { get; set; } = TimeSpan.FromSeconds(10);
+
+    private const string EndIsMissing = "The last words did not arrive";
+
     /// <summary>
     /// How long after the stop a second segment may still come. The answer takes the way there and back and up
     /// to 120 ms on top of it, and connecting took that way about four times. A slow name server must not make
@@ -61,8 +66,17 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
     public ElevenLabsRealtimeSttEngine(Func<string>? apiKeyFactory = null, Func<ClientWebSocket>? socketFactory = null)
     {
         this.apiKeyFactory = apiKeyFactory ?? (() => ApiKeyProvider.Require());
-        this.socketFactory = socketFactory ?? (() => new ClientWebSocket());
+        this.socketFactory = socketFactory ?? (() => CreateSocket(TimeSpan.FromSeconds(10)));
     }
+
+    /// <summary>
+    /// Asks the other end whether it is still there. A line that is dead and has not been closed looks like somebody
+    /// who listens, and would go on doing so for minutes.
+    /// </summary>
+    internal static ClientWebSocket CreateSocket(TimeSpan askEvery) => new()
+    {
+        Options = { KeepAliveInterval = askEvery, KeepAliveTimeout = askEvery },
+    };
 
     public SttMode Mode => SttMode.Realtime;
     public bool SupportsPartials => true;
@@ -97,9 +111,6 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
             throw;
         }
 
-        lock (pendingGate)
-            pending.SetLength(0);
-
         receiveCts = new CancellationTokenSource();
         receiveLoop = Task.Run(() => ReceiveLoopAsync(ws, receiveCts.Token), CancellationToken.None);
     }
@@ -107,27 +118,52 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
     public async ValueTask PushAudioAsync(ReadOnlyMemory<byte> pcm16, CancellationToken cancellationToken = default)
     {
         var ws = socket;
-        if (ws is not { State: WebSocketState.Open })
+        if (ws is null ? stopped.IsCancellationRequested : ws.State != WebSocketState.Open)
             return;
 
-        byte[] ready;
         lock (pendingGate)
         {
-            // The capture thread fills this while the UI thread may be stopping the take.
+            // The capture thread fills this while the UI thread may be stopping the take. Before the line is up it
+            // is all there is: somebody who presses Record talks at once.
             pending.Write(pcm16.Span);
-            if (pending.Length < ChunkBytes)
+            if (ws is null || pending.Length < ChunkBytes)
                 return;
-
-            var buffered = pending.ToArray();
-            var whole = buffered.Length / ChunkBytes * ChunkBytes;
-            ready = buffered[..whole];
-
-            pending.SetLength(0);
-            pending.Write(buffered, whole, buffered.Length - whole);
         }
 
-        for (var offset = 0; offset < ready.Length; offset += ChunkBytes)
+        await sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await SendPendingAsync(ws, andCommit: false, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            sendLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// With <see cref="sendLock"/> held, and for all of it: what has piled up while connecting is many chunks, and the
+    /// next packet must not get in between them.
+    /// </summary>
+    private async Task SendPendingAsync(ClientWebSocket ws, bool andCommit, CancellationToken cancellationToken)
+    {
+        byte[] ready;
+        int whole;
+        lock (pendingGate)
+        {
+            ready = pending.ToArray();
+            whole = ready.Length / ChunkBytes * ChunkBytes;
+
+            pending.SetLength(0);
+            if (!andCommit)
+                pending.Write(ready, whole, ready.Length - whole);
+        }
+
+        for (var offset = 0; offset < whole; offset += ChunkBytes)
             await SendChunkAsync(ws, ready.AsMemory(offset, ChunkBytes), commit: false, cancellationToken).ConfigureAwait(false);
+
+        if (andCommit)
+            await SendChunkAsync(ws, ready.AsMemory(whole), commit: true, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken = default)
@@ -144,15 +180,29 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
         {
             if (ws.State == WebSocketState.Open)
             {
-                // Flush the tail and ask the server to commit whatever is left.
-                byte[] tail;
-                lock (pendingGate)
+                // Flush the tail and ask the server to commit whatever is left. Not forever: on a line that has
+                // stalled a packet from before may still hold the lock.
+                using (var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                 {
-                    tail = pending.ToArray();
-                    pending.SetLength(0);
+                    limit.CancelAfter(SendWithin);
+                    try
+                    {
+                        await sendLock.WaitAsync(limit.Token).ConfigureAwait(false);
+                        try
+                        {
+                            await SendPendingAsync(ws, andCommit: true, limit.Token).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            sendLock.Release();
+                        }
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        throw new TimeoutException(EndIsMissing);
+                    }
                 }
 
-                await SendChunkAsync(ws, tail, commit: true, cancellationToken).ConfigureAwait(false);
                 var stoppedAt = Stopwatch.GetTimestamp();
 
                 if (await ArrivesAsync(last.First, AnswerWithin, cancellationToken).ConfigureAwait(false))
@@ -163,7 +213,7 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
                 else if (!cancellationToken.IsCancellationRequested)
                 {
                     // Everything committed before is in the buffer. Whoever sends it on has to know that it has no end.
-                    Fail(new TimeoutException("The last words did not arrive"));
+                    Fail(new TimeoutException(EndIsMissing));
                 }
 
                 await SayGoodbyeAsync(ws).ConfigureAwait(false);
@@ -235,19 +285,11 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
             sample_rate = Audio.PcmFormat.SampleRate,
         });
 
-        await sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            if (ws.State != WebSocketState.Open)
-                return;
+        if (ws.State != WebSocketState.Open)
+            return;
 
-            await ws.SendAsync(Encoding.UTF8.GetBytes(payload), WebSocketMessageType.Text, endOfMessage: true, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        finally
-        {
-            sendLock.Release();
-        }
+        await ws.SendAsync(Encoding.UTF8.GetBytes(payload), WebSocketMessageType.Text, endOfMessage: true, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private async Task ReceiveLoopAsync(ClientWebSocket ws, CancellationToken cancellationToken)
@@ -276,7 +318,7 @@ public sealed class ElevenLabsRealtimeSttEngine : ISttEngine
                 Handle(json);
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // normal shutdown
         }

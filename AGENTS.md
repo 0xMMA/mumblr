@@ -190,6 +190,11 @@ lines verbatim.
   realtime engine). After a close frame it sends nothing more, so the wait has to come before the goodbye, and
   it may hang up without returning one. A second commit with silence as an end marker does not work: now and
   then the last word comes back twice.
+- **The microphone is open before the connection is,** so that nobody talks to a closed one. Both engines take audio
+  before `StartAsync`, and whoever ends a take waits for `engineConnecting` first.
+- **A failure of the backend is posted to the UI thread, and the code behind a stop is faster.** Batch says so from
+  inside `StopAsync`; To herdr then looked, saw no failure and sent the old text. `CloseEngineAsync` reads
+  `SttSession.Reported` right after the stop. A fake that fails any other way does not show it.
 - **ElevenLabs refuses a tenth connection at once** ("rate_limited"), and a refused session reads as a
   take without words. Two measurements side by side are enough to get there.
 - **Check CLI flags against `claude --help`,** never against memory.

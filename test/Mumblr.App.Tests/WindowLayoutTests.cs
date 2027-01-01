@@ -137,7 +137,7 @@ public sealed class WindowLayoutTests : IDisposable
         var window = Show(width);
         window.Height = height ?? window.Height;
         await viewModel!.ToggleRecordingCommand.ExecuteAsync(null);
-        capture.Emit(new byte[320]);
+        capture.Emit(new byte[3200]);
         engines.Last!.Fail(new InvalidOperationException("ElevenLabs realtime error (input_error): " + string.Join(' ', Enumerable.Repeat("a long answer", 12))));
         Settle();
         ShouldFit(window);

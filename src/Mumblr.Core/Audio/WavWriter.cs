@@ -20,7 +20,8 @@ public sealed class WavWriter : IDisposable
     private long checkpoint;
     private bool disposed;
 
-    public WavWriter(string path) : this(new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read), ownsStream: true)
+    /// <summary>Without a buffer, so that what counts as written is on the disk and a full one says so at once.</summary>
+    public WavWriter(string path) : this(new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, bufferSize: 0), ownsStream: true)
     {
         Path = path;
     }
@@ -29,7 +30,6 @@ public sealed class WavWriter : IDisposable
     {
         this.stream = stream;
         this.ownsStream = ownsStream;
-        WriteHeader(0);
     }
 
     public string? Path { get; }
@@ -39,10 +39,15 @@ public sealed class WavWriter : IDisposable
     public void Write(ReadOnlySpan<byte> pcm)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+
+        // Not wherever the last write has left off: one that failed may have got half way, or to the header.
+        if (stream.CanSeek)
+            stream.Seek(HeaderBytes + dataBytes, SeekOrigin.Begin);
         stream.Write(pcm);
+
         dataBytes += pcm.Length;
 
-        if (dataBytes - checkpoint >= CheckpointEvery)
+        if (checkpoint == 0 || dataBytes - checkpoint >= CheckpointEvery)
             Checkpoint();
     }
 
@@ -55,17 +60,17 @@ public sealed class WavWriter : IDisposable
         checkpoint = dataBytes;
         stream.Seek(0, SeekOrigin.Begin);
         WriteHeader(dataBytes);
-        stream.Seek(0, SeekOrigin.End);
         stream.Flush();
     }
 
-    /// <summary>A stretch of a recording that may still be written to, without its header.</summary>
+    /// <summary>A stretch of a recording that may still be written to, without its header. As much of it as there is.</summary>
     public static byte[] ReadPcm(string path, long from, long to)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         file.Seek(HeaderBytes + from, SeekOrigin.Begin);
 
-        var pcm = new byte[to - from];
+        var there = Math.Clamp(file.Length - HeaderBytes - from, 0, to - from);
+        var pcm = new byte[there / PcmFormat.BytesPerSample * PcmFormat.BytesPerSample];
         file.ReadExactly(pcm);
         return pcm;
     }
@@ -76,15 +81,21 @@ public sealed class WavWriter : IDisposable
             return;
 
         disposed = true;
-        if (stream.CanSeek)
+        try
         {
-            stream.Seek(0, SeekOrigin.Begin);
-            WriteHeader(dataBytes);
-        }
+            if (stream.CanSeek)
+            {
+                stream.Seek(0, SeekOrigin.Begin);
+                WriteHeader(dataBytes);
+            }
 
-        stream.Flush();
-        if (ownsStream)
-            stream.Dispose();
+            stream.Flush();
+        }
+        finally
+        {
+            if (ownsStream)
+                stream.Dispose();
+        }
     }
 
     private void WriteHeader(long payloadBytes)

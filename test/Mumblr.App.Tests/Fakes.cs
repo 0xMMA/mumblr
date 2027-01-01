@@ -75,9 +75,7 @@ public sealed class FakeCapture : IAudioCapture
 {
     public event Action<ReadOnlyMemory<byte>>? DataAvailable;
     public event Action<float>? LevelChanged;
-#pragma warning disable CS0067
     public event Action<Exception>? Failed;
-#pragma warning restore CS0067
 
     public bool IsCapturing { get; private set; }
     public List<string> StartedWith { get; } = [];
@@ -95,6 +93,13 @@ public sealed class FakeCapture : IAudioCapture
     }
 
     public void Stop() => IsCapturing = false;
+
+    /// <summary>The cable. The real one is not capturing any more by the time it says so.</summary>
+    public void Fail(Exception ex)
+    {
+        IsCapturing = false;
+        Failed?.Invoke(ex);
+    }
 
     public void Emit(byte[] pcm)
     {
@@ -171,6 +176,9 @@ public sealed class FakeSttEngine : ISttEngine
     /// <summary>Thrown from <see cref="StopAsync"/>, the way a rejected batch request behaves.</summary>
     public Exception? FailureOnStop { get; set; }
 
+    /// <summary>Raised from <see cref="StopAsync"/>, which is how the real batch backend says it.</summary>
+    public Exception? FailureRaisedOnStop { get; set; }
+
     /// <summary>Held open to reproduce connecting: a websocket takes its time to come up.</summary>
     public TaskCompletionSource? StartGate { get; set; }
 
@@ -178,7 +186,7 @@ public sealed class FakeSttEngine : ISttEngine
     {
         Options = options;
         if (StartGate is not null)
-            await StartGate.Task;
+            await StartGate.Task.WaitAsync(cancellationToken);
 
         Started = true;
     }
@@ -203,6 +211,9 @@ public sealed class FakeSttEngine : ISttEngine
         Stopped = true;
         if (FailureOnStop is not null)
             throw FailureOnStop;
+
+        if (FailureRaisedOnStop is not null)
+            Failed?.Invoke(FailureRaisedOnStop);
 
         if (TextOnStop is { Length: > 0 })
             SegmentCommitted?.Invoke(TextOnStop);
@@ -240,6 +251,9 @@ public sealed class FakeSttEngineFactory : ISttEngineFactory
     /// <summary>One answer after the other, before <see cref="ClipText"/>.</summary>
     public Queue<string> ClipTexts { get; } = new();
 
+    /// <summary>An answer that depends on what was said, in place of both. May throw.</summary>
+    public Func<byte[], string>? ClipAnswer { get; set; }
+
     public ISttEngine Create(SttMode mode)
     {
         var engine = new FakeSttEngine { Mode = mode, StartGate = NextStart };
@@ -263,6 +277,9 @@ public sealed class FakeSttEngineFactory : ISttEngineFactory
 
             if (owner.ClipGate is not null)
                 await owner.ClipGate.Task.WaitAsync(cancellationToken);
+
+            if (owner.ClipAnswer is not null)
+                return owner.ClipAnswer(pcm16);
 
             return owner.ClipTexts.TryDequeue(out var text) ? text : owner.ClipText;
         }

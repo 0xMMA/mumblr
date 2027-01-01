@@ -34,16 +34,23 @@ public partial class MainViewModel
         /// <summary>Set when it is over. Until then it is still being recorded.</summary>
         public long? To { get; set; }
 
-        public bool HasAudio => To is not { } to || to > From;
+        /// <summary>More than a tenth of a second. Less is no word, and ElevenLabs does not take it either.</summary>
+        public bool HasAudio => To is not { } to || to - From >= PcmFormat.BytesPerSecond / 10;
 
-        public Passage Page { get; set; } = new(string.Empty);
+        /// <summary>The disk did not take all of it.</summary>
+        public bool IsPartial { get; set; }
 
-        public Passage Raw { get; set; } = new(string.Empty);
+        public required Passage Page { get; init; }
 
-        public string RawBefore { get; set; } = string.Empty;
+        public required Passage Raw { get; init; }
+
+        public required string RawBefore { get; init; }
 
         /// <summary>Why its words did not come, or not all of them.</summary>
         public string? Failure { get; set; }
+
+        /// <summary>The same as the backend said it, on its own thread and before this one knows.</summary>
+        public volatile string? Reported;
 
         /// <summary>The second try, waiting for a moment in which nobody else is writing.</summary>
         public string? Words { get; set; }
@@ -65,7 +72,9 @@ public partial class MainViewModel
     private string lossNote = string.Empty;
     private bool lossDismissed;
     private bool lossStands;
-    private bool wavIsBroken;
+
+    /// <summary>The last packet did not get to the disk. Set on the capture thread.</summary>
+    private volatile bool wavIsBroken;
 
     [ObservableProperty]
     private bool isTranscribingAgain;
@@ -79,18 +88,27 @@ public partial class MainViewModel
     /// <summary>Not beside a take that goes well: there is nothing to be done about the last one until it is over.</summary>
     public bool ShowsLoss => HasLoss && !lossDismissed && (!IsRecording || SessionIsLost);
 
+    /// <summary>The microphone is open and what it hears is being written down. A stop, or a cable, ends that first.</summary>
+    private bool IsKeeping => IsListening && capture.IsCapturing && !wavIsBroken;
+
     public string LossTitle =>
-        wavIsBroken ? IsRecording ? "Your words are not being kept." : "Part of your recording is safe."
-        : IsRecording ? "Still recording. Your words are safe."
+        IsKeeping ? "Still recording. Your words are safe."
+        : IsListening && wavIsBroken ? "Your words are not being kept."
+        : lost.Any(l => l.IsPartial) ? "Part of your recording is safe."
         : lost.Count > 1 ? "Your recordings are safe."
         : "Your recording is safe.";
 
     public string LossText =>
-        IsRecording && wavIsBroken ? $"{AsSentence(lossReason)} The audio file cannot be written either. Stop here, and make room on the disk."
-        : IsRecording ? $"{AsSentence(lossReason)} Keep talking: it is all in the audio file, and the text can be fetched when you stop."
-        : lost.All(l => l.Words is not null) ? "Transcribed. It goes on the page as soon as Claude is done."
+        IsKeeping ? $"{ShortReason} Keep talking: it is all in the audio file, and the text can be fetched when you stop."
+        : IsListening && wavIsBroken ? $"{ShortReason} The audio file cannot be written either. Stop here, and make room on the disk."
         : IsTranscribingAgain ? "Transcribing it once more. A long one takes a while."
-        : (lossStands ? "It did not work yet. " : string.Empty) + AsSentence(lossReason) + (lossNote.Length > 0 ? " " + lossNote : string.Empty);
+        : lost.All(l => l.Words is not null) ? "Transcribed. It goes on the page as soon as nobody is writing there."
+        : (lossStands ? "It did not work yet. " : string.Empty) + ShortReason + (lossNote.Length > 0 ? " " + lossNote : string.Empty);
+
+    /// <summary>All of it, for the tooltip. What a server says can be a page long.</summary>
+    public string LossReason => lossReason;
+
+    private string ShortReason => AsSentence(lossReason.Length <= 160 ? lossReason : lossReason[..160].TrimEnd() + "...");
 
     public string TranscribeAgainText => IsTranscribingAgain ? "Transcribing\u2026" : "Transcribe again";
 
@@ -106,11 +124,15 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(ShowsLoss));
         OnPropertyChanged(nameof(LossTitle));
         OnPropertyChanged(nameof(LossText));
+        OnPropertyChanged(nameof(LossReason));
         OnPropertyChanged(nameof(TranscribeAgainText));
         OnPropertyChanged(nameof(CanTranscribeAgain));
         OnPropertyChanged(nameof(PageHint));
         OnPropertyChanged(nameof(HasZenNotice));
     }
+
+    /// <summary>A seam: a disk does not fill up when a test asks it to.</summary>
+    internal Func<string, WavWriter> OpenWav { get; set; } = path => new WavWriter(path);
 
     private SttSession BeginSession()
     {
@@ -120,17 +142,15 @@ public partial class MainViewModel
         lock (wavGate)
             from = wavWriter?.DataBytes ?? 0;
 
-        var begun = new SttSession(takes, from);
+        var raw = document?.RawText ?? string.Empty;
+        var begun = new SttSession(takes, from)
+        {
+            Page = new Passage(editor.Text[..Math.Clamp(insertOffset, 0, editor.Text.Length)]),
+            Raw = new Passage(raw),
+            RawBefore = raw,
+        };
         begun.OnFailed = ex => OnEngineFailed(begun, ex);
         return session = begun;
-    }
-
-    /// <summary>Only once it is up: the page can still be typed on while it is connecting.</summary>
-    private void PlaceSession(SttSession begun)
-    {
-        begun.Page = new Passage(editor.Text[..Math.Clamp(insertOffset, 0, editor.Text.Length)]);
-        begun.RawBefore = document?.RawText ?? string.Empty;
-        begun.Raw = new Passage(begun.RawBefore);
     }
 
     /// <summary>The microphone is off, or belongs to a command, and the last words are in.</summary>
@@ -157,6 +177,15 @@ public partial class MainViewModel
 
     private void LoseSession(SttSession? which, string reason)
     {
+        if (string.IsNullOrWhiteSpace(reason))
+            reason = "Speech-to-text failed and gave no reason";
+
+        // The first one is the reason, and what comes after it only follows from it.
+        if (which?.Failure is not null)
+            return;
+        if (which is not null)
+            which.Failure = reason;
+
         // No audio to fall back on, so this is a failure like any other.
         if (which is not { HasAudio: true })
         {
@@ -164,15 +193,11 @@ public partial class MainViewModel
             return;
         }
 
-        which.Failure ??= reason;
-
         // One that arrives late is about the last take, and must not hold up this one.
         if (which.Take == takes)
             recordingFailure ??= reason;
-        if (!lost.Contains(which))
-            lost.Add(which);
-
-        lossReason = which.Failure;
+        lost.Add(which);
+        lossReason = reason;
         lossNote = string.Empty;
         lossStands = false;
         lossDismissed = false;
@@ -221,14 +246,26 @@ public partial class MainViewModel
         {
             lock (wavGate)
                 wavWriter?.Write(pcm);
+
+            if (wavIsBroken)
+            {
+                wavIsBroken = false;
+                Dispatcher.UIThread.Post(RefreshLoss);
+            }
         }
         catch (Exception ex)
         {
+            if (session is { } current)
+                current.IsPartial = true;
             if (wavIsBroken)
                 return;
 
             wavIsBroken = true;
-            Dispatcher.UIThread.Post(() => Warn($"The audio file could not be written: {ex.Message}"));
+            Dispatcher.UIThread.Post(() =>
+            {
+                Warn($"The audio file could not be written: {ex.Message}");
+                RefreshLoss();
+            });
         }
     }
 
@@ -247,28 +284,39 @@ public partial class MainViewModel
         var options = SttSessionOptionsFactory.ForRecording(config, SttMode.Batch);
         lossNote = string.Empty;
         lossStands = false;
+        lossDismissed = false;
         IsTranscribingAgain = true;
+        string? failure = null;
 
-        try
+        foreach (var missing in lost.Where(l => l.Words is null).ToList())
         {
-            foreach (var missing in lost.Where(l => l.Words is null).ToList())
+            try
             {
                 var pcm = await Task.Run(() => WavWriter.ReadPcm(path, missing.From, missing.To ?? missing.From));
+                if (pcm.Length == 0)
+                    throw new InvalidDataException("It is not in the audio file any more");
+
                 var words = await engineFactory.CreateClipTranscriber().TranscribeAsync(pcm, options, rescueCancellation.Token);
                 missing.Words = postProcessor.Apply(words).Trim();
             }
-        }
-        catch (Exception ex)
-        {
-            lossReason = ex.Message;
-            lossStands = true;
-            lossDismissed = false;
-        }
-        finally
-        {
-            IsTranscribingAgain = false;
+            catch (Exception) when (rescueCancellation.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                // On to the next: one that will never work must not stand in front of the others.
+                failure ??= ex.Message;
+            }
         }
 
+        if (failure is not null)
+        {
+            lossReason = failure;
+            lossStands = true;
+        }
+
+        IsTranscribingAgain = false;
         PutBack();
     }
 
@@ -305,23 +353,33 @@ public partial class MainViewModel
 
         TryTakeOutsideChange();
 
-        // The last one first: each remembers the page as it was when it began, and the ones before it change that.
         var before = editor.Text;
         var text = before;
-        foreach (var spoken in found.Where(f => f.Words!.Length > 0).Reverse())
+        var isThereTwice = false;
+        foreach (var spoken in found)
         {
-            text = spoken.Page.Put(text, spoken.Words!, " ");
-            try
+            var at = lost.IndexOf(spoken);
+            var words = spoken.Words!;
+            if (words.Length > 0)
             {
-                document.AmendRaw(spoken.Raw, spoken.Words!);
+                var earlier = lost.Take(at).ToList();
+                var later = lost.Skip(at + 1).ToList();
+
+                isThereTwice |= spoken.Page.Written.Length > 0 && !spoken.Page.IsIn(text);
+                text = spoken.Page.Put(text, words, " ", earlier.Select(e => e.Page), later.Select(l => l.Page));
+                try
+                {
+                    document.AmendRaw(spoken.Raw, words, earlier.Select(e => e.Raw), later.Select(l => l.Raw));
+                }
+                catch (Exception ex)
+                {
+                    Warn($"The raw dictation file could not be written: {ex.Message}");
+                }
             }
-            catch (Exception ex)
-            {
-                Warn($"The raw dictation file could not be written: {ex.Message}");
-            }
+
+            lost.Remove(spoken);
         }
 
-        lost.RemoveAll(found.Contains);
         RefreshLoss();
 
         if (text == before)
@@ -335,13 +393,17 @@ public partial class MainViewModel
         {
             CommandText = "Transcribe again",
             Status = CommandStatus.Succeeded,
-            Response = "Your recording is on the page.",
+            Response = isThereTwice
+                ? "Your recording is at the end of the page. The part that had arrived was changed since, so it is still there, too."
+                : "Your recording is on the page.",
         };
         Stand(entry, before, text);
         CommandLog.Insert(0, entry);
 
+        // Somebody may be writing in the meantime.
+        insertOffset = EditUndo.Follow(editor.CaretOffset, before, text);
         editor.Text = text;
-        insertOffset = text.Length;
+        editor.CaretOffset = insertOffset;
         TryFlush();
 
         CurrentEdit = entry;

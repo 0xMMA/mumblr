@@ -4,8 +4,10 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Mumblr.App.Updates;
 using Mumblr.App.ViewModels;
 using Mumblr.App.Views;
+using Mumblr.Core.Audio;
 using Mumblr.Core.Commands;
 using Mumblr.Core.Config;
 using Mumblr.Core.Stt;
@@ -34,6 +36,8 @@ public sealed class RescueTests : IDisposable
         Environment.SetEnvironmentVariable(ApiKeyProvider.PrimaryVariable, "test-key");
     }
 
+    private readonly FakeUpdateService updates = new();
+
     private async Task OpenAsync(bool zen = false, SttMode mode = SttMode.Realtime)
     {
         var store = new ConfigStore(Path.Combine(workspace, "config.json"));
@@ -45,7 +49,7 @@ public sealed class RescueTests : IDisposable
 
         window = new MainWindow();
         viewModel = new MainViewModel(
-            workspace, window, store, new FakeDeviceEnumerator(), capture, new FakeHotkeyService(), claude, engines, new FakeUpdateService(),
+            workspace, window, store, new FakeDeviceEnumerator(), capture, new FakeHotkeyService(), claude, engines, updates,
             skills: new FakeSkills(), fileWatcherFactory: (_, _, _) => new NoWatcher(), herdr: herdr)
         {
             ShowHerdr = _ => true,
@@ -87,10 +91,13 @@ public sealed class RescueTests : IDisposable
         await SettleAsync();
     }
 
+    /// <summary>A tenth of a second, which is the least there can be a word in.</summary>
+    private const int Packet = 3200;
+
     private async Task SayAsync(byte sound, int packets = 1)
     {
         for (var i = 0; i < packets; i++)
-            capture.Emit([.. Enumerable.Repeat(sound, 320)]);
+            capture.Emit([.. Enumerable.Repeat(sound, Packet)]);
         await SettleAsync();
     }
 
@@ -138,7 +145,7 @@ public sealed class RescueTests : IDisposable
         viewModel.LossText.ShouldBe("Your ElevenLabs credits are used up.");
         viewModel.IsWarning.ShouldBeFalse("one notice is enough");
         viewModel.CanTranscribeAgain.ShouldBeTrue();
-        new FileInfo(Wav).Length.ShouldBe(44 + (10 * 320));
+        new FileInfo(Wav).Length.ShouldBe(44 + (10 * Packet));
     }
 
     [AvaloniaFact]
@@ -154,7 +161,7 @@ public sealed class RescueTests : IDisposable
         engines.ClipText = "zehn Minuten clod code";
         await TranscribeAgainAsync();
 
-        engines.Clips.ShouldHaveSingleItem().ShouldBe(Enumerable.Repeat((byte)1, 3 * 320));
+        engines.Clips.ShouldHaveSingleItem().ShouldBe(Enumerable.Repeat((byte)1, 3 * Packet));
         window!.Text.ShouldBe("zehn Minuten Claude Code");
         File.ReadAllText(viewModel.DocumentPath).ShouldBe("zehn Minuten Claude Code");
         Raw.ShouldBe("zehn Minuten Claude Code");
@@ -182,7 +189,7 @@ public sealed class RescueTests : IDisposable
         engines.ClipText = "Der Anfang und das Ende.";
         await TranscribeAgainAsync();
 
-        engines.Clips.ShouldHaveSingleItem().Length.ShouldBe(640);
+        engines.Clips.ShouldHaveSingleItem().Length.ShouldBe(2 * Packet);
         window.Text.ShouldBe("Vorher. Der Anfang und das Ende.");
         Raw.ShouldBe("Der Anfang,\n\nDer Anfang und das Ende.");
 
@@ -210,7 +217,7 @@ public sealed class RescueTests : IDisposable
         engines.ClipTexts.Enqueue("Drei.");
         await TranscribeAgainAsync();
 
-        engines.Clips.Select(c => (c.Length, c[0])).ShouldBe([(320, (byte)1), (320, (byte)3)]);
+        engines.Clips.Select(c => (c.Length, c[0])).ShouldBe([(Packet, (byte)1), (Packet, (byte)3)]);
         window!.Text.ShouldBe("Eins. Zwei. Drei.");
     }
 
@@ -251,7 +258,7 @@ public sealed class RescueTests : IDisposable
         herdr.Pasted.ShouldHaveSingleItem().ShouldBe("Das Neue.");
 
         await TranscribeAgainAsync();
-        engines.Clips.ShouldHaveSingleItem().ShouldBe(Enumerable.Repeat((byte)1, 320));
+        engines.Clips.ShouldHaveSingleItem().ShouldBe(Enumerable.Repeat((byte)1, Packet));
     }
 
     [AvaloniaFact]
@@ -312,7 +319,7 @@ public sealed class RescueTests : IDisposable
         engines.ClipText = "Im Zug gesagt.";
         await TranscribeAgainAsync();
 
-        engines.Clips.ShouldHaveSingleItem().Length.ShouldBe(640);
+        engines.Clips.ShouldHaveSingleItem().Length.ShouldBe(2 * Packet);
         window!.Text.ShouldBe("Im Zug gesagt.");
     }
 
@@ -435,7 +442,7 @@ public sealed class RescueTests : IDisposable
         engines.ClipText = "Zwei.";
         await TranscribeAgainAsync();
 
-        engines.Clips.ShouldHaveSingleItem().ShouldBe(Enumerable.Repeat((byte)2, 320));
+        engines.Clips.ShouldHaveSingleItem().ShouldBe(Enumerable.Repeat((byte)2, Packet));
         window!.Text.ShouldBe("Eins. Zwei.");
     }
 
@@ -522,8 +529,8 @@ public sealed class RescueTests : IDisposable
         using var file = new FileStream(Wav, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         var header = new byte[44];
         file.ReadExactly(header);
-        BitConverter.ToUInt32(header, 40).ShouldBe(4u * 320);
-        file.Length.ShouldBe(44 + (4 * 320));
+        BitConverter.ToUInt32(header, 40).ShouldBe(4u * Packet);
+        file.Length.ShouldBe(44 + (4 * Packet));
     }
 
     [AvaloniaFact]
@@ -539,26 +546,343 @@ public sealed class RescueTests : IDisposable
         viewModel.CanRevert.ShouldBeFalse();
     }
 
+    /// <summary>A file on a disk that fills up, and gets room again.</summary>
+    private sealed class Disk(string path) : FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, bufferSize: 0)
+    {
+        public bool IsFull { get; set; }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (IsFull)
+                throw new IOException("There is not enough space on the disk");
+            base.Write(buffer);
+        }
+    }
+
+    private async Task<Disk> OpenOnDiskAsync()
+    {
+        await OpenAsync();
+        var disk = new Disk(Wav);
+        viewModel.OpenWav = _ => new WavWriter(disk, ownsStream: true);
+        return disk;
+    }
+
+    private List<string?> Notice() =>
+    [
+        .. window!.FindControl<Border>("LossBar")!.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text),
+    ];
+
     [AvaloniaFact]
     public async Task A_full_disk_does_not_take_the_words_with_it()
     {
-        // The only place where a disk can be full on demand.
-        if (!OperatingSystem.IsLinux())
-            return;
-
-        await OpenAsync();
-        File.CreateSymbolicLink(Wav, "/dev/full");
+        var disk = await OpenOnDiskAsync();
+        disk.IsFull = true;
         await PressRecordAsync();
-        await SayAsync(1, packets: 40);
+        await SayAsync(1, packets: 4);
 
-        engines.Last!.PushedBytes.ShouldBe(40 * 320);
+        engines.Last!.PushedBytes.ShouldBe(4 * Packet);
         viewModel.IsWarning.ShouldBeTrue();
         viewModel.StatusMessage.ShouldContain("audio file could not be written");
 
+        // Neither of the two, and nothing to be had afterwards.
         await RunOutOfCreditsAsync();
-        viewModel.LossTitle.ShouldBe("Your words are not being kept.");
+        Notice().ShouldContain("Your words are not being kept.");
         await PressRecordAsync();
-        viewModel.LossTitle.ShouldBe("Part of your recording is safe.");
+        viewModel.HasLoss.ShouldBeFalse();
+        viewModel.StatusMessage.ShouldContain("credits are used up");
+    }
+
+    [AvaloniaFact]
+    public async Task A_disk_that_fills_up_afterwards_is_no_safe_place_either()
+    {
+        var disk = await OpenOnDiskAsync();
+        await PressRecordAsync();
+        await SayAsync(1, packets: 2);
+        await RunOutOfCreditsAsync();
+        Notice().ShouldContain("Still recording. Your words are safe.");
+
+        disk.IsFull = true;
+        await SayAsync(2);
+        Notice().ShouldContain("Your words are not being kept.");
+
+        disk.IsFull = false;
+        await SayAsync(3);
+        Notice().ShouldContain("Still recording. Your words are safe.");
+
+        await PressRecordAsync();
+        Notice().ShouldContain("Part of your recording is safe.");
+
+        // What there is of it can be had, and is not out of step for the hole.
+        engines.ClipText = "Ein Teil.";
+        await TranscribeAgainAsync();
+        engines.Clips.ShouldHaveSingleItem().ShouldBe([.. Enumerable.Repeat((byte)1, 2 * Packet), .. Enumerable.Repeat((byte)3, Packet)]);
+        window!.Text.ShouldBe("Ein Teil.");
+
+        await LoseTakeAsync(4);
+        viewModel.LossTitle.ShouldBe("Your recording is safe.");
+    }
+
+    [AvaloniaFact]
+    public async Task What_is_said_while_it_connects_is_not_lost()
+    {
+        await OpenAsync();
+        var connecting = engines.NextStart = new TaskCompletionSource();
+        var starting = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        viewModel.IsRecording.ShouldBeTrue();
+        capture.IsCapturing.ShouldBeTrue();
+        await SayAsync(1, packets: 3);
+        viewModel.HasLoss.ShouldBeFalse();
+
+        connecting.SetResult();
+        await starting;
+        await SayAsync(2);
+
+        engines.Last!.PushedBytes.ShouldBe(4 * Packet);
+        new FileInfo(Wav).Length.ShouldBe(44 + (4 * Packet));
+    }
+
+    [AvaloniaFact]
+    public async Task A_line_on_which_nobody_answers_is_given_up()
+    {
+        await OpenAsync();
+        viewModel.ConnectWithin = TimeSpan.FromMilliseconds(50);
+        engines.NextStart = new TaskCompletionSource();
+        var starting = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        await SayAsync(1);
+        await starting;
+        await SettleAsync();
+
+        viewModel.LossText.ShouldStartWith("ElevenLabs does not answer. Keep talking");
+        await SayAsync(2);
+        await PressRecordAsync();
+        engines.ClipText = "Alles.";
+        await TranscribeAgainAsync();
+        engines.Clips.ShouldHaveSingleItem().Length.ShouldBe(2 * Packet);
+        window!.Text.ShouldBe("Alles.");
+    }
+
+    [AvaloniaFact]
+    public async Task Stopped_before_it_is_connected_it_still_gets_its_words()
+    {
+        await OpenAsync();
+        var connecting = engines.NextStart = new TaskCompletionSource();
+        var starting = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        await SayAsync(1);
+        engines.Last!.TextOnStop = "Ja.";
+        var stopping = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        await SettleAsync();
+        capture.IsCapturing.ShouldBeFalse();
+        viewModel.RecordButtonText.ShouldBe("Stopping");
+
+        connecting.SetResult();
+        await starting;
+        await stopping;
+        await SettleAsync();
+        window!.Text.ShouldBe("Ja.");
+        viewModel.HasLoss.ShouldBeFalse();
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_old_text_does_not_leave_in_place_of_a_take_that_batch_has_lost(bool toHerdr)
+    {
+        herdr.Installed = toHerdr;
+        await OpenAsync(zen: true, mode: SttMode.Batch);
+        window!.Text = "Alter Text.";
+        await PressRecordAsync();
+        await SayAsync(1);
+        engines.Last!.FailureRaisedOnStop = new HttpRequestException("Your ElevenLabs credits are used up");
+
+        await (toHerdr ? viewModel.SendToHerdrCommand : viewModel.CopyAwayCommand).ExecuteAsync(null);
+        await SettleAsync();
+
+        herdr.Pasted.ShouldBeEmpty();
+        window.Text.ShouldBe("Alter Text.");
+        viewModel.LossText.ShouldBe($"Your ElevenLabs credits are used up. {(toHerdr ? "Not sent to herdr." : "Not copied.")}");
+    }
+
+    [AvaloniaFact]
+    public async Task Credits_for_one_of_two_do_not_change_their_order()
+    {
+        await OpenAsync();
+        foreach (var (sound, arrived) in new[] { ((byte)1, "Eins Anfang"), ((byte)2, "Zwei Anfang") })
+        {
+            await PressRecordAsync();
+            await SayAsync(sound);
+            engines.Last!.Commit(arrived);
+            await RunOutOfCreditsAsync();
+            await PressRecordAsync();
+        }
+
+        engines.ClipAnswer = clip => clip[0] == 1 ? "Eins Anfang und Ende." : throw new HttpRequestException("Your ElevenLabs credits are used up");
+        await TranscribeAgainAsync();
+        window!.Text.ShouldBe("Eins Anfang und Ende. Zwei Anfang");
+        viewModel.LossText.ShouldBe("It did not work yet. Your ElevenLabs credits are used up.");
+
+        engines.ClipAnswer = _ => "Zwei Anfang und Ende.";
+        await TranscribeAgainAsync();
+        window.Text.ShouldBe("Eins Anfang und Ende. Zwei Anfang und Ende.");
+        viewModel.CanRestoreRaw.ShouldBeFalse();
+    }
+
+    [AvaloniaFact]
+    public async Task One_that_never_works_does_not_stand_in_front_of_the_others()
+    {
+        await OpenAsync();
+        await LoseTakeAsync(1);
+        await LoseTakeAsync(2);
+        engines.ClipAnswer = clip => clip[0] == 2 ? "Zwei." : throw new HttpRequestException("No");
+        await TranscribeAgainAsync();
+        window!.Text.ShouldBe("Zwei.");
+        viewModel.HasLoss.ShouldBeTrue();
+
+        engines.ClipAnswer = _ => "Eins.";
+        await TranscribeAgainAsync();
+        window.Text.ShouldBe("Eins. Zwei.");
+        viewModel.CanRestoreRaw.ShouldBeFalse();
+        Raw.ShouldBe("Zwei.\n\nEins.");
+    }
+
+    [AvaloniaFact]
+    public async Task One_that_still_waits_keeps_its_place_when_a_later_one_goes_in_front_of_it()
+    {
+        await OpenAsync();
+        window!.Text = "Vorn. Hinten.";
+        window.CaretOffset = 5;
+        await LoseTakeAsync(1);
+        window.CaretOffset = 0;
+        await LoseTakeAsync(2);
+
+        engines.ClipAnswer = clip => clip[0] == 2 ? "Zwei." : throw new HttpRequestException("No");
+        await TranscribeAgainAsync();
+        engines.ClipAnswer = _ => "Eins.";
+        await TranscribeAgainAsync();
+        window.Text.ShouldBe("Zwei. Vorn. Eins. Hinten.");
+    }
+
+    [AvaloniaFact]
+    public async Task The_raw_file_has_them_in_the_order_they_were_said()
+    {
+        await OpenAsync();
+        await LoseTakeAsync(1);
+        await LoseTakeAsync(2);
+        await LoseTakeAsync(3);
+        engines.ClipAnswer = clip => clip[0] switch { 1 => "Eins.", 2 => "Zwei.", _ => "Drei." };
+        await TranscribeAgainAsync();
+
+        window!.Text.ShouldBe("Eins. Zwei. Drei.");
+        Raw.ShouldBe("Eins.\n\nZwei.\n\nDrei.");
+    }
+
+    [AvaloniaFact]
+    public async Task A_microphone_that_is_gone_keeps_nothing()
+    {
+        await OpenAsync();
+        await PressRecordAsync();
+        await SayAsync(1);
+        await RunOutOfCreditsAsync();
+        capture.Fail(new InvalidOperationException("unplugged"));
+        await SettleAsync();
+
+        Notice().ShouldContain("Your recording is safe.");
+        viewModel.LossText.ShouldBe("Your ElevenLabs credits are used up.");
+        viewModel.StatusMessage.ShouldContain("unplugged");
+    }
+
+    [AvaloniaFact]
+    public async Task Writing_goes_on_where_it_was()
+    {
+        await OpenAsync();
+        window!.Text = "Vorher.";
+        await LoseTakeAsync(1);
+        window.Text = "Und vorher.";
+        window.CaretOffset = 3;
+        engines.ClipText = "Das Verlorene.";
+        await TranscribeAgainAsync();
+
+        window.Text.ShouldBe("Und vorher. Das Verlorene.");
+        window.CaretOffset.ShouldBe(3);
+    }
+
+    [AvaloniaFact]
+    public async Task Something_changed_further_up_does_not_double_it()
+    {
+        await OpenAsync();
+        window!.Text = "Vorher.";
+        await PressRecordAsync();
+        await SayAsync(1);
+        engines.Last!.Commit("Der Anfang vom Ende");
+        await RunOutOfCreditsAsync();
+        await PressRecordAsync();
+        window.Text = "Davor. Der Anfang vom Ende";
+
+        engines.ClipText = "Der Anfang vom Ende ist da.";
+        await TranscribeAgainAsync();
+        window.Text.ShouldBe("Davor. Der Anfang vom Ende ist da.");
+    }
+
+    [AvaloniaFact]
+    public async Task Said_twice_it_says_so()
+    {
+        await OpenAsync();
+        await PressRecordAsync();
+        await SayAsync(1);
+        engines.Last!.Commit("Der Anfang");
+        await RunOutOfCreditsAsync();
+        await PressRecordAsync();
+        window!.Text = "Der verbesserte Anfang";
+
+        engines.ClipText = "Der Anfang und das Ende.";
+        await TranscribeAgainAsync();
+        viewModel.CurrentEdit!.Headline.ShouldContain("still there");
+    }
+
+    [AvaloniaFact]
+    public async Task An_update_does_not_take_the_offer_away()
+    {
+        updates.Outcome = UpdateService.UpdateCheck.Available;
+        updates.AvailableVersion = "0.9.9";
+        await OpenAsync();
+        await LoseTakeAsync(1);
+
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+        updates.ApplyAttempts.ShouldBe(0);
+        viewModel.StatusMessage.ShouldContain("has no text yet");
+
+        viewModel.DismissLossCommand.Execute(null);
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+        updates.ApplyAttempts.ShouldBe(1);
+    }
+
+    [AvaloniaFact]
+    public async Task Closing_the_window_does_not_wait_for_a_connection()
+    {
+        await OpenAsync();
+        engines.NextStart = new TaskCompletionSource();
+        _ = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        await SayAsync(1);
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        viewModel.Shutdown();
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(3));
+        File.ReadAllBytes(Wav).Length.ShouldBe(44 + Packet);
+    }
+
+    [AvaloniaFact]
+    public async Task Fetched_from_the_menu_it_shows_what_it_does()
+    {
+        await OpenAsync();
+        await LoseTakeAsync(1);
+        viewModel.DismissLossCommand.Execute(null);
+        engines.ClipGate = new TaskCompletionSource();
+        var fetching = viewModel.TranscribeAgainCommand.ExecuteAsync(null);
+        await SettleAsync();
+
+        Notice().ShouldContain("Transcribing it once more. A long one takes a while.");
+        engines.ClipGate.SetResult();
+        await fetching;
     }
 
     [AvaloniaFact]

@@ -32,9 +32,8 @@ public sealed class ElevenLabsBatchSttEngine : ISttEngine, IClipTranscriber
 
     public Task StartAsync(SttSessionOptions sessionOptions, CancellationToken cancellationToken = default)
     {
+        // What is in the buffer stays: the microphone may have been faster.
         options = sessionOptions;
-        lock (bufferGate)
-            buffer.SetLength(0);
         _ = PartialTranscript; // batch never produces partials
         return Task.CompletedTask;
     }
@@ -110,14 +109,29 @@ public sealed class ElevenLabsBatchSttEngine : ISttEngine, IClipTranscriber
         };
         request.Headers.Add("xi-api-key", apiKeyFactory());
 
-        using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(TimeFor(pcm16.Length));
+        try
+        {
+            using var response = await http.SendAsync(request, limit.Token).ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(limit.Token).ConfigureAwait(false);
 
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException(ElevenLabsError.FromResponse((int)response.StatusCode, body));
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException(ElevenLabsError.FromResponse((int)response.StatusCode, body));
 
-        return ExtractText(body);
+            return ExtractText(body);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException("ElevenLabs did not answer in time");
+        }
     }
+
+    /// <summary>
+    /// Five minutes to think and as long as a slow line needs for the upload, half a megabit per second. A limit that
+    /// does not know how long the recording is would refuse an hour of it every time.
+    /// </summary>
+    internal static TimeSpan TimeFor(long bytes) => TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(bytes / (64.0 * 1024));
 
     internal static string ExtractText(string body)
     {

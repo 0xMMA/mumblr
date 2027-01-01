@@ -1739,7 +1739,7 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task A_change_that_waited_for_a_recording_that_never_started_goes_in()
+    public async Task A_change_that_waited_for_a_recording_stopped_while_connecting_goes_in()
     {
         var viewModel = CreateViewModel();
         var connecting = new TaskCompletionSource();
@@ -1749,9 +1749,10 @@ public sealed class MainViewModelTests : IDisposable
         viewModel.OnConfigFileChanged();
         viewModel.HotkeysEnabled.ShouldBeTrue();
 
-        capture.Refusal = new InvalidOperationException("in use");
+        var stopping = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
         connecting.SetResult();
         await starting;
+        await stopping;
 
         viewModel.IsRecording.ShouldBeFalse();
         viewModel.HotkeysEnabled.ShouldBeFalse();
@@ -2527,16 +2528,43 @@ public sealed class MainViewModelTests : IDisposable
         await PumpAsync();
         viewModel.IsRecording.ShouldBeTrue();
 
-        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        var stopping = viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        capture.IsCapturing.ShouldBeFalse();
         connecting.SetResult();
         await running;
+        await stopping;
 
         viewModel.IsRecording.ShouldBeFalse();
         capture.IsCapturing.ShouldBeFalse();
     }
 
     [AvaloniaFact]
-    public async Task A_second_press_while_connecting_does_not_open_a_second_backend()
+    public async Task A_command_while_the_recording_reconnects_waits_for_what_was_said()
+    {
+        var viewModel = CreateViewModel();
+        await viewModel.ToggleRecordingCommand.ExecuteAsync(null);
+        var connecting = new TaskCompletionSource();
+        engines.NextStart = connecting;
+        var first = TypeCommandAsync();
+        await PumpAsync();
+        capture.Emit(new byte[3200]);
+
+        // Hung up on now, it would never send that.
+        viewModel.PressCommandButton();
+        await PumpAsync();
+        viewModel.IsSpeakingCommand.ShouldBeTrue();
+        engines.Created.ElementAt(1).Stopped.ShouldBeFalse();
+
+        connecting.SetResult();
+        await first;
+        await PumpAsync();
+        engines.Created.ElementAt(1).Stopped.ShouldBeTrue();
+        viewModel.ReleaseCommandButton();
+        await PumpAsync();
+    }
+
+    [AvaloniaFact]
+    public async Task A_second_press_while_connecting_stops_it_again()
     {
         var viewModel = CreateViewModel();
         var connecting = new TaskCompletionSource();
@@ -2545,11 +2573,13 @@ public sealed class MainViewModelTests : IDisposable
         hotkeys.Trigger(HotkeyAction.ToggleRecording);
         hotkeys.Trigger(HotkeyAction.ToggleRecording);
         await PumpAsync();
+        capture.IsCapturing.ShouldBeFalse();
         connecting.SetResult();
         await PumpAsync();
 
         engines.Created.Count.ShouldBe(1);
-        viewModel.IsRecording.ShouldBeTrue();
+        engines.Last!.Stopped.ShouldBeTrue();
+        viewModel.IsRecording.ShouldBeFalse();
     }
 
     [AvaloniaFact]

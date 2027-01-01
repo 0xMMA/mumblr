@@ -23,10 +23,10 @@
                 <StackPanel Spacing="2" Margin="0,4,0,0">
                     <TextBlock Text="{Binding LossTitle}" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource NoticeBrush}" />
                     <TextBlock Text="{Binding LossText}" TextWrapping="Wrap" MaxLines="6" TextTrimming="CharacterEllipsis"
-                               ToolTip.Tip="{Binding LossText}" />
+                               ToolTip.Tip="{Binding LossReason}" />
                 </StackPanel>
                 <Button Grid.Column="1" Theme="{StaticResource PlainButton}" Classes="small" VerticalAlignment="Top"
-                        Command="{Binding DismissLossCommand}" ToolTip.Tip="Dismiss. The recording stays, and so does the way to transcribe it, in the ... menu."
+                        Command="{Binding DismissLossCommand}" ToolTip.Tip="Dismiss. The ... menu of the whole window still has both."
                         AutomationProperties.Name="Dismiss">
                     <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stroke="{StaticResource NoticeBrush}" StrokeThickness="1.5" StrokeLineCap="Round" />
                 </Button>
@@ -391,7 +391,7 @@
                     <Path Data="M 1.5,1.5 L 12.5,1.5 L 12.5,10.5 L 1.5,10.5 Z M 6.5,7.5 L 10,7.5" />
                 </Button>
                 <Button Name="MoreButton" Grid.Column="7" Theme="{StaticResource PlainButton}" Classes="small"
-                        AutomationProperties.Name="More" ToolTip.Tip="Settings, hotkeys, updates">
+                        AutomationProperties.Name="More" ToolTip.Tip="Settings, your files, hotkeys, updates">
                     <StackPanel Orientation="Horizontal" Spacing="3">
                         <Ellipse Width="3" Height="3" Fill="{StaticResource InkDimBrush}" />
                         <Ellipse Width="3" Height="3" Fill="{StaticResource InkDimBrush}" />

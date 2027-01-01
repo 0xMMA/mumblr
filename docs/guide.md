@@ -125,18 +125,23 @@ dictionary pass with no LLM involved (`clod code` -> `Claude Code`).
 
 Your credits are used up, the connection is gone, ElevenLabs has a bad day: what you say is in the audio file
 before anybody transcribes it, so it is not lost. mumblr says so the moment it happens, and goes on recording. That
-is also so when ElevenLabs cannot be reached at all - press Record and talk. In **Batch** nobody is asked before
-you stop, so that is when you hear of it.
+is also so when ElevenLabs cannot be reached at all - press Record and talk, the microphone does not wait for the
+connection. In **Batch** nobody is asked before you stop, so that is when you hear of it.
+
+The one thing that can come in between is the disk. If the audio file cannot be written, mumblr says that instead, and
+what it has of the recording afterwards is the part that was written.
 
 After the recording the notice has two buttons:
 
 - **Transcribe again** sends that recording to ElevenLabs once more, with the Batch model, and puts the text in the
   place of whatever had arrived of it. If you have changed that part since, the text goes to the end of the page
-  instead. It is a step like any edit and can be undone. If it does not work yet, try again later.
-- **Open folder** shows the audio file, to play it, to keep it or to have it transcribed somewhere else.
+  instead, and the card says that the part is there twice. It is a step like any edit and can be undone. If it
+  does not work yet, try again later.
+- **Open folder** shows the audio file, to keep it or to have it transcribed somewhere else. A program that says the
+  file is in use means this window: close it first.
 
-Dismiss the notice and both are still in the `...` menu. mumblr remembers what is missing only as long as the window
-is open; after that there is the file.
+In Zen mode the notice stands beside the row, with the same buttons. Dismiss it and both are still in the `...` menu
+of the whole window. mumblr remembers what is missing only as long as the window is open; after that there is the file.
 
 ## Editing with Claude
 

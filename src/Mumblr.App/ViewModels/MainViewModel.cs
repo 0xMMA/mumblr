@@ -49,7 +49,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// offers to undo and what an undo takes back cannot be two things.
     /// </summary>
     private readonly Stack<CommandLogItem> standing = new();
-    private readonly HttpClient http = new() { Timeout = TimeSpan.FromMinutes(5) };
+
+    /// <summary>Without a limit of its own: how long a request may take depends on how long the recording is.</summary>
+    private readonly HttpClient http = new() { Timeout = Timeout.InfiniteTimeSpan };
     private readonly IAudioDeviceEnumerator deviceEnumerator;
     private readonly IAudioCapture capture;
     private readonly IHotkeyService hotkeys;
@@ -84,6 +86,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// whoever acts on that ends up with a second backend, or with a microphone nobody closes.
     /// </summary>
     private Task? recordingStart;
+
+    /// <summary>The backend on its way up. The microphone is open already, so whoever ends the take waits for it.</summary>
+    private Task engineConnecting = Task.CompletedTask;
 
     /// <summary>The backend being closed. Whoever needs its last words waits for this one.</summary>
     private Task engineClosing = Task.CompletedTask;
@@ -631,12 +636,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void ToggleHotkeys() => HotkeysEnabled = !HotkeysEnabled;
 
     /// <summary>
-    /// Both ends of a take have a wait in them - the websocket opening, the last words coming back -
-    /// and a button that says nothing during it gets pressed again, or talked at too early.
+    /// The end of a take has a wait in it, for the last words, and a button that says nothing during it gets
+    /// pressed again. The beginning has none: the microphone is open before the connection is.
     /// </summary>
     public string RecordButtonText => IsRecording
         ? stopRequested ? "Stopping" : "Stop"
-        : EngineStatus == "connecting" ? "Starting" : "Record";
+        : "Record";
 
     public string RecordButtonTooltip => IsRecording
         ? "Stop the recording. The text stays in the buffer and in the file - copy it when you are done."
@@ -935,8 +940,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowsUpdate));
     }
 
-    partial void OnEngineStatusChanged(string value) => OnPropertyChanged(nameof(RecordButtonText));
-
     /// <summary>The version button is the update button once there is something to install.</summary>
     [RelayCommand]
     private async Task UseVersionButtonAsync()
@@ -1055,6 +1058,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void InstallUpdate()
     {
+        // What is missing is known to this window only, and the next one would not offer it.
+        if (IsTranscribingAgain || ShowsLoss)
+        {
+            UpdateActivity = UpdateActivity.None;
+            Inform(IsTranscribingAgain
+                ? "Not updated: a recording is being transcribed again. Update when its text is there."
+                : "Not updated: a recording has no text yet. Transcribe it again or dismiss the notice, then update.", isAMiss: true);
+            return;
+        }
+
         try
         {
             Flush();
@@ -1107,7 +1120,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     // ---------------------------------------------------------------- channel 1
 
-    [RelayCommand]
+    /// <summary>Both at once: the first press is still connecting when the second one stops it again.</summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task ToggleRecordingAsync()
     {
         if (machine.State == SessionState.Recording)
@@ -1171,21 +1185,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // wherever the caret happens to be later.
             insertOffset = Math.Clamp(editor.CaretOffset, 0, editor.Text.Length);
 
-            if (!await StartEngineAsync())
-                return;
-
             lock (wavGate)
-                wavWriter ??= new WavWriter(document.WavPath);
+                wavWriter ??= OpenWav(document.WavPath);
 
-            // A command asked for in the meantime has the microphone, or wants none. The recording comes
-            // up paused for it and gets the microphone back afterwards.
-            if (activeCommand is null)
-                capture.Start(device.Id);
-
+            // The microphone before the connection: whoever has pressed Record is talking, and connecting can
+            // take seconds, or not come to an end at all.
+            PrepareEngine();
+            capture.Start(device.Id);
             machine.TryStartRecording();
             take.Restart();
             RefreshState();
             ClearMessage();
+
+            await ConnectEngineAsync();
         }
         catch (Exception ex)
         {
@@ -1217,7 +1229,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         PreviewText = string.Empty;
+        RefreshLoss();
 
+        await engineConnecting;
         await SafeStopEngineAsync();
         DrainSegments();
         EndSession();
@@ -1283,53 +1297,53 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>
-    /// False when it was stopped again before it was up. The caller must not open the microphone then,
-    /// because whoever did the stopping is done and nobody would close it. True also when speech-to-text
-    /// could not be reached: the recording goes on without it.
-    /// </summary>
-    private async Task<bool> StartEngineAsync()
+    /// <summary>Takes what the microphone hears from now on, and sends it as soon as there is a connection.</summary>
+    private void PrepareEngine()
     {
-        var options = SttSessionOptionsFactory.ForRecording(config, SelectedSttMode);
-
-        var started = engine = engineFactory.Create(SelectedSttMode);
+        var prepared = engineFactory.Create(SelectedSttMode);
         var begun = BeginSession();
 
-        started.SegmentCommitted += OnSegmentCommitted;
-        started.PartialTranscript += OnPartialTranscript;
-        started.Failed += begun.OnFailed;
+        prepared.SegmentCommitted += OnSegmentCommitted;
+        prepared.PartialTranscript += OnPartialTranscript;
+        prepared.Failed += begun.OnFailed;
+        engine = prepared;
+    }
 
+    /// <summary>A line on which nobody answers is no better than none, and until then nothing is said about it.</summary>
+    internal TimeSpan ConnectWithin { get; set; } = TimeSpan.FromSeconds(10);
+
+    private Task ConnectEngineAsync() => engineConnecting = ConnectAsync();
+
+    /// <summary>Does not throw. Where speech-to-text cannot be reached the recording goes on without it.</summary>
+    private async Task ConnectAsync()
+    {
+        if (engine is not { } started)
+            return;
+
+        var its = session;
+        using var limit = new CancellationTokenSource(ConnectWithin);
         EngineStatus = "connecting";
 
         try
         {
-            await started.StartAsync(options);
+            await started.StartAsync(SttSessionOptionsFactory.ForRecording(config, SelectedSttMode), limit.Token);
+
+            // Realtime returns from StartAsync once the websocket is up, so "connected" is a fact
+            // rather than a guess. Batch holds the audio locally until stop, and says so.
+            if (ReferenceEquals(engine, started))
+                EngineStatus = SelectedSttMode == SttMode.Realtime ? "connected" : "buffering";
         }
         catch (Exception) when (!ReferenceEquals(engine, started))
         {
-            return false;
+            // The window is closing.
         }
         catch (Exception ex)
         {
-            // Without it, then. Whoever pressed Record is talking already and may not be looking; what they say
-            // goes to the file, and its text can be fetched afterwards.
             engine = null;
             EngineStatus = "error";
-            PlaceSession(begun);
-            LoseSession(begun, ex.Message);
+            LoseSession(its, limit.IsCancellationRequested ? "ElevenLabs does not answer" : ex.Message);
             await started.DisposeAsync();
-            return true;
         }
-
-        if (!ReferenceEquals(engine, started))
-            return false;
-
-        PlaceSession(begun);
-
-        // Realtime returns from StartAsync once the websocket is up, so "connected" is a fact
-        // rather than a guess. Batch holds the audio locally until stop, and says so.
-        EngineStatus = SelectedSttMode == SttMode.Realtime ? "connected" : "buffering";
-        return true;
     }
 
     /// <summary>
@@ -1355,6 +1369,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             engineStop = current.StopAsync();
             await engineStop;
             EngineStatus = "idle";
+
+            // The backend says so from a thread of its own, and that is still in the queue. Whoever waits for this
+            // decides right afterwards whether the text may leave.
+            if (its?.Reported is { } reported)
+                LoseSession(its, reported);
         }
         catch (Exception ex)
         {
@@ -1411,13 +1430,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnPartialTranscript(string text) => Dispatcher.UIThread.Post(() => PreviewText = text);
 
-    private void OnEngineFailed(SttSession its, Exception ex) => Dispatcher.UIThread.Post(() =>
+    private void OnEngineFailed(SttSession its, Exception ex)
     {
-        if (engine is not null)
-            EngineStatus = "error";
+        its.Reported ??= ex.Message;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (engine is not null)
+                EngineStatus = "error";
 
-        LoseSession(its, ex.Message);
-    });
+            LoseSession(its, ex.Message);
+        });
+    }
 
     /// <summary>Cheap facts about the buffer, which is the only source that can change.</summary>
     private void UpdateCounters()
@@ -1444,7 +1467,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Dispatcher.UIThread.Post(() => Level = Math.Clamp(rms * 4.0, 0, 1));
 
     private void OnCaptureFailed(Exception ex) =>
-        Dispatcher.UIThread.Post(() => FailRecording($"Microphone stopped: {ex.Message}"));
+        Dispatcher.UIThread.Post(() =>
+        {
+            FailRecording($"Microphone stopped: {ex.Message}");
+            RefreshLoss();
+        });
 
     /// <summary>Appends every committed segment at the insert marker, in order.</summary>
     private void DrainSegments()
@@ -1537,18 +1564,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         try
         {
+            if (machine.State == SessionState.Recording && !keepMicrophone)
+            {
+                capture.Stop();
+                Level = 0;
+            }
+
             if (recordingStart is { } starting)
                 await starting;
 
             if (machine.State == SessionState.Recording)
             {
-                if (!keepMicrophone)
-                {
-                    capture.Stop();
-                    Level = 0;
-                }
-
                 // Its text has to be in the file before Claude reads it.
+                await engineConnecting;
                 await SafeStopEngineAsync();
                 DrainSegments();
                 EndSession();
@@ -1924,20 +1952,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             try
             {
-                // Stopped while it was reconnecting: that stop has closed everything there was.
-                if (!await StartEngineAsync())
-                    return;
-
+                PrepareEngine();
                 if (SelectedDevice is not null)
                     capture.Start(SelectedDevice.Id);
 
                 if (!IsWarning)
                     Inform("Recording resumed.");
+
+                await ConnectEngineAsync();
             }
             catch (Exception ex)
             {
-                // The engine may already be up - capture.Start is what usually throws here - and
-                // an abandoned one keeps its websocket and its event subscriptions.
+                // capture.Start is what throws here, and an abandoned engine keeps its event subscriptions.
                 await SafeStopEngineAsync();
                 capture.Stop();
                 EndSession();

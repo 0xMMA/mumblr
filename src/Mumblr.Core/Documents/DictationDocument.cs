@@ -110,9 +110,9 @@ public sealed class DictationDocument
     /// A recording transcribed after the fact. The file only ever grows, so there it follows what had arrived of
     /// it; the page's own original has it once, in its place.
     /// </summary>
-    public void AmendRaw(Passage place, string words)
+    public void AmendRaw(Passage place, string words, IEnumerable<Passage> earlier, IEnumerable<Passage> later)
     {
-        var amended = place.Put(RawText, words, "\n\n");
+        var amended = place.Put(RawText, words, "\n\n", earlier, later);
         takePending = true;
         AppendRaw(words);
         RawText = amended;
