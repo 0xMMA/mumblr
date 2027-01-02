@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32;
 using Mumblr.App.Files;
 
 namespace Mumblr.App.Tests;
@@ -59,6 +61,44 @@ public sealed class RecycleBinTests : IDisposable
         Should.Throw<IOException>(() => RecycleBin.Move([overThere])).Message.ShouldStartWith("The recycle bin does not take it.");
         File.Exists(path).ShouldBeTrue();
     }
+
+    /// <summary>It changes a setting of whoever runs it, so only on a runner.</summary>
+    [Theory]
+    [InlineData("NukeOnDelete", 1)]
+    [InlineData("MaxCapacity", 1)]
+    public void Nor_what_it_has_no_room_for_or_when_it_is_switched_off(string setting, int value)
+    {
+        if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") is null)
+        {
+            Assert.Skip("a runner with Windows");
+            return;
+        }
+
+        var path = Write("dictated-20261231-100000.wav");
+        File.WriteAllBytes(path, new byte[5_000_000]);
+        var volume = new char[60];
+        GetVolumeNameForVolumeMountPoint(Path.GetPathRoot(path)!, volume, volume.Length).ShouldBeTrue();
+        var id = new string(volume).Split('{', '}')[1];
+        using var key = Registry.CurrentUser.CreateSubKey($@"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{{{id}}}");
+        var before = key.GetValue(setting);
+        key.SetValue(setting, value, RegistryValueKind.DWord);
+        try
+        {
+            Should.Throw<IOException>(() => RecycleBin.Move([path]));
+            File.Exists(path).ShouldBeTrue();
+        }
+        finally
+        {
+            if (before is null)
+                key.DeleteValue(setting);
+            else
+                key.SetValue(setting, before, RegistryValueKind.DWord);
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetVolumeNameForVolumeMountPoint(string root, [Out] char[] name, int length);
 
     [Fact]
     public void Elsewhere_it_says_so_and_leaves_everything()
