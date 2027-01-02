@@ -44,12 +44,17 @@ internal static class RecycleBin
         failure?.Throw();
     }
 
+    private const string NotTaken = "The recycle bin does not take it. Use Open folder to delete it yourself.";
+
     [SupportedOSPlatform("windows")]
     private static void MoveHere(IReadOnlyList<string> paths)
     {
         const uint withoutWindows = 0x0004 | 0x0010 | 0x0200 | 0x0400; // FOF_NO_UI
         const uint toTheBin = 0x00080000; // FOFX_RECYCLEONDELETE
         const uint canBeUndone = 0x20000000; // FOFX_ADDUNDORECORD
+
+        if (IsForbidden())
+            throw new IOException(NotTaken);
 
         // All of it together: to make room for the last ones, Windows would throw out the first ones again.
         var size = paths.Sum(path => new FileInfo(path).Length);
@@ -71,7 +76,7 @@ internal static class RecycleBin
             if (guard.HasLost)
                 throw new IOException("Windows has deleted a file for good instead of moving it to the recycle bin. Nothing else was touched after that.");
             if (guard.HasStopped)
-                throw new IOException("The recycle bin does not take it. Use Open folder to delete it yourself.");
+                throw new IOException(NotTaken);
             Marshal.ThrowExceptionForHR(result);
         }
         finally
@@ -79,6 +84,14 @@ internal static class RecycleBin
             Marshal.FinalReleaseComObject(operation);
         }
     }
+
+    /// <summary>By a company, for all drives. Windows looks at it once per program, and not at all when it was set since.</summary>
+    [SupportedOSPlatform("windows")]
+    private static bool IsForbidden() => new[] { Registry.CurrentUser, Registry.LocalMachine }.Any(hive =>
+    {
+        using var policies = hive.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer");
+        return policies?.GetValue("NoRecycleFiles") is int and not 0;
+    });
 
     /// <summary>
     /// In bytes, for everything in the folder of this file. Null when it is on no drive of this computer, and then there is
