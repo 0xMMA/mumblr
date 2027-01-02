@@ -858,7 +858,7 @@ public sealed class RecordingsTests : IDisposable
             reached.Add((listWindow.FocusManager!.GetFocusedElement() as Button)?.Content);
         }
 
-        reached.ShouldBe(["Transcribe again", "Play", "Mark as done", "Tidy up", "Open folder"]);
+        reached.ShouldBe(["Transcribe again", "Play", "Mark as done", "Clean up", "Open folder"]);
     }
 
     [AvaloniaFact]
@@ -1332,7 +1332,7 @@ public sealed class RecordingsTests : IDisposable
         await SettleAsync();
         listWindow.IsVisible.ShouldBeTrue();
         list.IsTidyingUp.ShouldBeFalse();
-        (listWindow.FocusManager!.GetFocusedElement() as Button)?.Content.ShouldBe("Tidy up");
+        (listWindow.FocusManager!.GetFocusedElement() as Button)?.Content.ShouldBe("Clean up");
 
         // Closed with the choice open, the next one starts without it.
         await list.OpenTidyUpCommand.ExecuteAsync(null);

@@ -169,10 +169,10 @@ that recording is offered again. What was there already is then in the `.raw.md`
 What another mumblr window has open is in the list but cannot be touched from here. mumblr only knows about windows on
 the same computer: in a folder that is synced, leave a recording alone that is running on another one.
 
-### Tidying up
+### Cleaning up
 
 Nothing goes away by itself, and ten minutes of audio are 19 MB. Under **Recordings**, **Delete** gets rid of the one you
-have clicked. **Tidy up** does it with more at once, in this folder:
+have clicked. **Clean up** does it with more at once, in this folder:
 
 - **Older than a week** is everything nothing was recorded into or written on for that long. A recording whose text is
   missing stays, unless you have marked it as done: it may be all there is of what you said.

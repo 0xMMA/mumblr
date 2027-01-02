@@ -52,7 +52,8 @@ user, a shipped command or the header prompt for Claude, the note Copy puts in f
 instruction to Claude says that the dictation keeps its language, or an English "fix the grammar"
 comes back as a translation.
 
-Wording: sentence case, plain verbs, "undo" and not "revert". The code still says revert.
+Wording: sentence case, plain verbs, "undo" and not "revert", "clean up" and not "tidy up". The code still says revert
+and tidy up.
 
 ## The window
 

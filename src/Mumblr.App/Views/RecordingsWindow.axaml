@@ -19,7 +19,7 @@
                     <TextBlock Name="Footer" Classes="quiet" VerticalAlignment="Center" Margin="8,0" TextWrapping="Wrap"
                                Text="{Binding Footer}" />
                     <Button Name="TidyUp" Grid.Column="1" Theme="{StaticResource PlainButton}" Classes="small outlined" Margin="0,0,6,0"
-                            Content="Tidy up" Command="{Binding OpenTidyUpCommand}" IsEnabled="{Binding !IsPuttingAway}"
+                            Content="Clean up" Command="{Binding OpenTidyUpCommand}" IsEnabled="{Binding !IsPuttingAway}"
                             ToolTip.Tip="Delete old recordings, or all of them. It asks first." />
                     <Button Grid.Column="2" Theme="{StaticResource PlainButton}" Classes="small outlined"
                             Content="Open folder" Command="{Binding Main.OpenFolderCommand}"

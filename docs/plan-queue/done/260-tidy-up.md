@@ -40,3 +40,4 @@ the list of recordings there should be a way to get rid of one, of everything ol
   the audio goes and the page stays.
 - After **Delete** nothing is selected: the next one moves up under the pointer, and a double click would take it too.
 - For 270: `StoredDictation.In` and `PutAway` have all the rules and know nothing of the window.
+- The button says **Clean up**. It was "Tidy up" in the first beta, which sounded like a child's room.
