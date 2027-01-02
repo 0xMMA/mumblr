@@ -133,6 +133,50 @@ public sealed class StoredDictationTests : IDisposable
     }
 
     [Fact]
+    public void Nor_one_somebody_has_recorded_into()
+    {
+        Write("dictated-20261231-100000.md");
+        var chosen = Found();
+        Record("20261231-100000");
+
+        StoredDictation.PutAway(chosen, Recycle).ShouldHaveSingleItem();
+        recycled.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Nor_one_that_was_used_after_it_was_counted(bool isWrittenOn)
+    {
+        var markdown = Record("20200101-100000");
+        var chosen = Found();
+        if (isWrittenOn)
+            File.SetLastWriteTime(markdown, DateTime.Now.AddMinutes(1));
+        else
+            new RecordingNote { Missing = [new MissingStretch(0, 3200, null)] }.Save(markdown);
+
+        StoredDictation.PutAway(chosen, Recycle).ShouldHaveSingleItem();
+        recycled.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("no words")]
+    [InlineData("done")]
+    [InlineData("missing")]
+    public void What_was_typed_stays_also_beside_audio_without_a_word(string note)
+    {
+        var markdown = Record("20261231-100000", text: null, page: "Typed, after one slip onto Record.");
+        if (note != "missing")
+            new RecordingNote { NoWords = note == "no words", Done = note == "done" }.Save(markdown);
+
+        StoredDictation.PutAway(Found(), Recycle).ShouldBeEmpty();
+
+        File.ReadAllText(markdown).ShouldBe("Typed, after one slip onto Record.");
+        Directory.GetFiles(folder).ShouldBe([markdown]);
+        Found().ShouldBeEmpty();
+    }
+
+    [Fact]
     public void While_it_goes_no_window_can_take_it()
     {
         var markdown = Record("20261231-100000");

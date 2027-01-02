@@ -18,6 +18,10 @@ public partial class RecordingsWindow : Window
         // Another window may have recorded something, or somebody has been in the folder.
         Activated += (_, _) => _ = ViewModel?.RefreshAsync();
         Closed += (_, _) => Look(false);
+
+        // Written down as it comes: a button that is pressed is switched off while it works, and has lost the focus
+        // before anybody can ask how it got there.
+        AddHandler(GotFocusEvent, (_, e) => isByKeyboard = e.NavigationMethod is NavigationMethod.Tab or NavigationMethod.Directional);
     }
 
     private RecordingsViewModel? ViewModel => DataContext as RecordingsViewModel;
@@ -57,13 +61,36 @@ public partial class RecordingsWindow : Window
             Close();
     }
 
+    /// <summary>The place in the list, when it was there that something was deleted.</summary>
+    private int? place;
+
+    private bool isByKeyboard;
+
     /// <summary>The button that had the focus is gone, and whoever came by keyboard would start at the top again.</summary>
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(RecordingsViewModel.IsTidyingUp))
+        if (ViewModel is not { } viewModel)
             return;
 
-        var next = this.FindControl<Control>(ViewModel is { IsTidyingUp: true } ? "OldOnes" : "TidyUp");
-        Dispatcher.UIThread.Post(() => next?.Focus());
+        switch (e.PropertyName)
+        {
+            case nameof(RecordingsViewModel.IsTidyingUp):
+                MoveFocus(() => this.FindControl<Control>(viewModel.IsTidyingUp ? "OldOnes" : "TidyUp"));
+                break;
+
+            case nameof(RecordingsViewModel.IsPuttingAway) when viewModel.IsPuttingAway:
+                place = viewModel.Selected is { } row ? viewModel.Rows.IndexOf(row) : null;
+                break;
+
+            case nameof(RecordingsViewModel.IsPuttingAway):
+                var list = this.FindControl<ListBox>("List");
+                MoveFocus(() => place is { } at && viewModel.Rows.Count > 0
+                    ? list?.ContainerFromIndex(Math.Min(at, viewModel.Rows.Count - 1))
+                    : this.FindControl<Control>("TidyUp"));
+                break;
+        }
     }
+
+    private void MoveFocus(Func<Control?> to) =>
+        Dispatcher.UIThread.Post(() => to()?.Focus(isByKeyboard ? NavigationMethod.Tab : NavigationMethod.Unspecified), DispatcherPriority.Background);
 }

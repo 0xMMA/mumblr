@@ -35,6 +35,8 @@ the list of recordings there should be a way to get rid of one, of everything ol
 - It does not when the file is too large for the bin. That one is announced as going there, and was gone in the first
   measurement on Windows. What there is room for is looked up beforehand now.
 - A recording goes as a whole or stays as a whole. A player that holds the `.wav` would otherwise have left a recording
-  that is listed as without text.
+  that is listed as without text. The shell goes on with the next file when one fails, so it has to be stopped there too.
+- "Only typed" is not the same as "without audio". One slip onto Record gives a typed page a take without a word, and then
+  the audio goes and the page stays.
 - After **Delete** nothing is selected: the next one moves up under the pointer, and a double click would take it too.
 - For 270: `StoredDictation.In` and `PutAway` have all the rules and know nothing of the window.

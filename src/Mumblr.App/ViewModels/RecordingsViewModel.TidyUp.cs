@@ -68,19 +68,23 @@ public sealed partial class RecordingsViewModel
             {
                 staying switch { 0 => "", 1 => "1 recording whose text is missing stays.", _ => $"{staying} recordings whose text is missing stay." },
                 empty == 0 || empty == Chosen.Count ? "" : $"{Files(empty)} from windows where nothing was said {(empty == 1 ? "goes" : "go")} too.",
-                "Audio and text go to the recycle bin. What is open in a window stays, and so does a page that was only typed.",
+                "Audio, text and page go to the recycle bin. What is open in a window stays, and so does a page that was only typed.",
             }.Where(sentence => sentence.Length > 0));
         }
     }
 
     private static string Files(int empty) => empty == 1 ? "1 empty file" : $"{empty} empty files";
 
+    /// <summary>The empty files are only worth a word when there is nothing else.</summary>
     private static string Count(IReadOnlyList<StoredDictation> which) => which.Count(it => !it.IsEmpty) switch
     {
         0 => Files(which.Count),
         1 => "1 recording",
         var count => $"{count} recordings",
     };
+
+    private static string Stayed(IReadOnlyList<StoredDictation> which) =>
+        $"{Count(which)} stayed, because {(Count(which).StartsWith("1 ", StringComparison.Ordinal) ? "it is" : "they are")} in use.";
 
     private static string Amount(IReadOnlyList<StoredDictation> which) => which.Count == 0 ? "None"
         : which.All(it => it.IsEmpty) ? Count(which)
@@ -145,10 +149,18 @@ public sealed partial class RecordingsViewModel
             await RefreshAsync();
     }
 
+    /// <summary>Hundreds of them take a while, and nothing in the list can be touched until then.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Footer))]
+    private bool isPuttingAway;
+
     private async Task PutAwayAsync(IReadOnlyList<StoredDictation> which)
     {
-        Notice = "Moving to the recycle bin";
+        if (IsPuttingAway)
+            return;
+
         string said;
+        IsPuttingAway = true;
         try
         {
             var left = await Task.Run(() => StoredDictation.PutAway(which, Recycle));
@@ -156,15 +168,26 @@ public sealed partial class RecordingsViewModel
             said = string.Join(' ', new[]
             {
                 gone.Count == 0 ? "" : $"{Count(gone)} moved to the recycle bin.",
-                left.Count == 0 ? "" : $"{Count(left)} stayed: another program has {(left.Count == 1 ? "it" : "them")} open.",
+                left.Count == 0 ? "" : Stayed(left),
             }.Where(sentence => sentence.Length > 0));
         }
         catch (Exception ex)
         {
-            said = which.Count == 1 ? $"It could not be deleted. {ex.Message}" : $"Not everything could be deleted. {ex.Message}";
+            var gone = which.Except(StoredDictation.StillThere(which)).ToList();
+            said = $"{(gone.Count == 0 ? "That did not work." : $"{Count(gone)} moved to the recycle bin, then it stopped.")} {ex.Message}";
         }
 
-        await RefreshAsync();
+        // First the list as it is now, and then its buttons again.
+        try
+        {
+            await ReadAgainAsync();
+        }
+        finally
+        {
+            IsPuttingAway = false;
+        }
+
         Notice = said;
+        Main.PutAwayIsOver();
     }
 }

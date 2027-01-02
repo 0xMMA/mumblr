@@ -73,6 +73,18 @@ public sealed partial class MainViewModel
 
     private const string WaitForTheText = "A recording is being transcribed again. Update when its text is there.";
 
+    private const string WaitForTheBin = "Recordings are being moved to the recycle bin. Update when that is done.";
+
+    /// <summary>An update ends the process, and with it whatever is under way.</summary>
+    private string? WhatAnUpdateWaitsFor =>
+        IsTranscribingAgain || IsFetching ? WaitForTheText : recordings is { IsPuttingAway: true } ? WaitForTheBin : null;
+
+    internal void PutAwayIsOver()
+    {
+        if (StatusMessage == WaitForTheBin)
+            ClearCommandWarning();
+    }
+
     /// <summary>An hour of sound is over a hundred megabytes, and ElevenLabs refuses too many at once.</summary>
     private readonly SemaphoreSlim oneAtATime = new(1);
 

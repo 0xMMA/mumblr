@@ -62,6 +62,18 @@ public sealed class RecycleBinTests : IDisposable
         File.Exists(path).ShouldBeTrue();
     }
 
+    [Fact]
+    public void The_text_does_not_go_without_its_audio()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "the recycle bin of Windows");
+        string[] paths = [Write("dictated-20261231-100000.wav"), Write("dictated-20261231-100000.raw.md"), Write("dictated-20261231-100000.md")];
+
+        // A player that came after everybody had looked.
+        using (new FileStream(paths[0], FileMode.Open, FileAccess.Read, FileShare.Read))
+            Should.Throw<IOException>(() => RecycleBin.Move(paths)).Message.ShouldStartWith("A file could not be moved.");
+        paths.ShouldAllBe(path => File.Exists(path));
+    }
+
     /// <summary>
     /// What is set for the bin of a drive, and what a company sets for all of them. Changes that for whoever runs it, so
     /// only on a runner.

@@ -1064,7 +1064,7 @@ public sealed class RecordingsTests : IDisposable
         list.MissingWarning.ShouldBeEmpty();
         list.WhatGoes.ShouldBe(
             "1 recording whose text is missing stays. 1 empty file from windows where nothing was said goes too. "
-            + "Audio and text go to the recycle bin. What is open in a window stays, and so does a page that was only typed.");
+            + "Audio, text and page go to the recycle bin. What is open in a window stays, and so does a page that was only typed.");
 
         await list.TidyUpCommand.ExecuteAsync(null);
 
@@ -1110,12 +1110,122 @@ public sealed class RecordingsTests : IDisposable
         list.TakesEverything = true;
         using (new FileStream(Path.ChangeExtension(played, ".wav"), FileMode.Open, FileAccess.Read, FileShare.Read))
             await list.TidyUpCommand.ExecuteAsync(null);
-        list.Footer.ShouldBe("1 recording moved to the recycle bin. 1 recording stayed: another program has it open.");
+        list.Footer.ShouldBe("1 recording moved to the recycle bin. 1 recording stayed, because it is in use.");
 
         list.Recycle = _ => throw new IOException("The recycle bin does not take it.");
         await list.DeleteCommand.ExecuteAsync(list.Rows.ShouldHaveSingleItem());
-        list.Footer.ShouldBe("It could not be deleted. The recycle bin does not take it.");
+        list.Footer.ShouldBe("That did not work. The recycle bin does not take it.");
         list.Rows.ShouldHaveSingleItem();
+    }
+
+    [AvaloniaFact]
+    public async Task What_had_gone_before_it_stopped_is_said_too()
+    {
+        Record("20261230-100000", "Eins.");
+        Record("20261231-100000", "Zwei.");
+        var list = await TidyListAsync();
+        await list.OpenTidyUpCommand.ExecuteAsync(null);
+        list.TakesEverything = true;
+        list.Recycle = paths =>
+        {
+            foreach (var path in paths.Take(2))
+            {
+                File.SetAttributes(path, FileAttributes.Normal);
+                File.Delete(path);
+            }
+
+            throw new IOException("A file could not be moved.");
+        };
+
+        await list.TidyUpCommand.ExecuteAsync(null);
+        list.Footer.ShouldBe("1 recording moved to the recycle bin, then it stopped. A file could not be moved.");
+        list.Rows.ShouldHaveSingleItem();
+    }
+
+    [AvaloniaFact]
+    public async Task While_it_goes_nothing_can_be_touched_and_an_update_waits()
+    {
+        Record("20261230-100000", "Bleibt.");
+        Record("20261231-100000", "Geht.");
+        var list = await TidyListAsync();
+        updates.Outcome = UpdateService.UpdateCheck.Available;
+        updates.AvailableVersion = "0.9.9";
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+        var listWindow = window.ShowRecordings()!;
+        await SettleAsync();
+        await list.RefreshAsync();
+        await SettleAsync();
+        listWindow.UpdateLayout();
+        list.Selected = list.Rows[0];
+        await SettleAsync();
+        listWindow.GetVisualDescendants().OfType<Button>().Single(b => b is { Content: "Delete", IsEffectivelyVisible: true }).Focus(NavigationMethod.Tab);
+
+        var recycle = list.Recycle;
+        using var gate = new ManualResetEventSlim();
+        list.Recycle = paths =>
+        {
+            gate.Wait(TestContext.Current.CancellationToken);
+            recycle(paths);
+        };
+        var deleting = list.DeleteCommand.ExecuteAsync(list.Rows[0]);
+        for (var i = 0; i < 100 && !list.IsPuttingAway; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+            await SettleAsync();
+        }
+
+        list.Footer.ShouldBe("Moving to the recycle bin");
+        listWindow.FindControl<ListBox>("List")!.IsEffectivelyEnabled.ShouldBeFalse();
+
+        // It would find them held, and call them open in another window.
+        await list.RefreshAsync();
+        list.Rows.ShouldAllBe(row => row.Status == "");
+
+        await viewModel.UseVersionButtonCommand.ExecuteAsync(null);
+        updates.ApplyAttempts.ShouldBe(0);
+        viewModel.StatusMessage.ShouldBe("Recordings are being moved to the recycle bin. Update when that is done.");
+
+        gate.Set();
+        await deleting;
+        await SettleAsync();
+        viewModel.IsWarning.ShouldBeFalse();
+        list.Rows.ShouldHaveSingleItem().Beginning.ShouldBe("Bleibt.");
+        listWindow.FindControl<ListBox>("List")!.IsEffectivelyEnabled.ShouldBeTrue();
+        var focused = listWindow.FocusManager!.GetFocusedElement().ShouldBeOfType<ListBoxItem>("the next one is where the last one was");
+        focused.Classes.ShouldContain(":focus-visible");
+        list.Selected.ShouldBeNull();
+    }
+
+    [AvaloniaFact]
+    public async Task What_comes_while_the_choice_is_open_is_counted()
+    {
+        Record("20261230-100000", "Eins.");
+        var list = await TidyListAsync();
+        await list.OpenTidyUpCommand.ExecuteAsync(null);
+        list.FullAmount.ShouldBe("1 recording, 32 KB");
+
+        Record("20261231-100000", "Zwei.");
+        await list.RefreshAsync();
+        list.FullAmount.ShouldBe("2 recordings, 64 KB");
+    }
+
+    [AvaloniaFact]
+    public async Task One_that_is_being_transcribed_cannot_be_deleted()
+    {
+        Record("20261231-100000");
+        var list = await TidyListAsync();
+        engines.ClipGate = new TaskCompletionSource();
+        var row = list.Selected = list.Rows[0];
+        row.CanBeDeleted.ShouldBeTrue();
+
+        var fetching = list.TranscribeAgainCommand.ExecuteAsync(row);
+        await SettleAsync();
+        row.CanBeDeleted.ShouldBeFalse();
+        await list.OpenTidyUpCommand.ExecuteAsync(null);
+        list.FullAmount.ShouldBe("None");
+
+        engines.ClipGate.SetResult();
+        await fetching;
     }
 
     [AvaloniaFact]

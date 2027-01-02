@@ -19,7 +19,7 @@
                     <TextBlock Name="Footer" Classes="quiet" VerticalAlignment="Center" Margin="8,0" TextWrapping="Wrap"
                                Text="{Binding Footer}" />
                     <Button Name="TidyUp" Grid.Column="1" Theme="{StaticResource PlainButton}" Classes="small outlined" Margin="0,0,6,0"
-                            Content="Tidy up" Command="{Binding OpenTidyUpCommand}"
+                            Content="Tidy up" Command="{Binding OpenTidyUpCommand}" IsEnabled="{Binding !IsPuttingAway}"
                             ToolTip.Tip="Delete old recordings, or all of them. It asks first." />
                     <Button Grid.Column="2" Theme="{StaticResource PlainButton}" Classes="small outlined"
                             Content="Open folder" Command="{Binding Main.OpenFolderCommand}"
@@ -30,10 +30,10 @@
                 <StackPanel Name="TidyUpChoice" Spacing="6" Margin="8,4" IsVisible="{Binding IsTidyingUp}">
                     <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
                         <RadioButton Name="OldOnes" Theme="{StaticResource Choice}" GroupName="TidyUp" Content="Older than a week"
-                                     IsChecked="{Binding TakesOld}" />
+                                     IsChecked="{Binding TakesOld}" AutomationProperties.Name="{Binding OldAmount, StringFormat='Older than a week, {0}'}" />
                         <TextBlock Grid.Column="1" Classes="quiet" VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding OldAmount}" />
                         <RadioButton Name="AllOfThem" Grid.Row="1" Theme="{StaticResource Choice}" GroupName="TidyUp" Content="Everything"
-                                     IsChecked="{Binding TakesEverything}" />
+                                     IsChecked="{Binding TakesEverything}" AutomationProperties.Name="{Binding FullAmount, StringFormat='Everything, {0}'}" />
                         <TextBlock Grid.Row="1" Grid.Column="1" Classes="quiet" VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding FullAmount}" />
                     </Grid>
                     <TextBlock Classes="quiet needy" TextWrapping="Wrap" Text="{Binding MissingWarning}"
@@ -54,7 +54,7 @@
                        Text="Nothing has been recorded in this folder yet. Every recording you make here shows up in this list." />
 
             <ListBox Name="List" Classes="recordings" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}"
-                     IsVisible="{Binding !IsEmpty}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     IsVisible="{Binding !IsEmpty}" IsEnabled="{Binding !IsPuttingAway}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      KeyboardNavigation.TabNavigation="Continue"
                      AutomationProperties.Name="Recordings">
                 <ListBox.Styles>
@@ -102,7 +102,7 @@
                                         IsVisible="{Binding CanBeDeleted}"
                                         Command="{Binding $parent[Window].((vm:RecordingsViewModel)DataContext).DeleteCommand}"
                                         CommandParameter="{Binding}"
-                                        ToolTip.Tip="Moves its audio and its text to the recycle bin" />
+                                        ToolTip.Tip="Moves its audio, its text and its page to the recycle bin" />
                             </WrapPanel>
                         </StackPanel>
                     </DataTemplate>

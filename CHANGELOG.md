@@ -8,7 +8,8 @@ release.
 - **Recordings can be deleted.** In **Recordings** in the `...` menu, **Delete** takes the one you have picked, and **Tidy
   up** everything older than a week, or all there is. Before that it says how many they are, how much space they take and
   how many still lack their text; those stay when you take the old ones. The empty files of earlier versions go too.
-- **All of it goes to the recycle bin.** Where there is none, on a network drive for example, nothing is deleted.
+- **All of it goes to the recycle bin.** Where there is none, on a network drive for example, or too little room in it,
+  nothing is deleted.
 
 ## 0.6.0
 

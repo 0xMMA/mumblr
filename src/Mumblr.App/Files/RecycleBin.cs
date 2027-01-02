@@ -13,7 +13,7 @@ namespace Mumblr.App.Files;
 /// <summary>
 /// To the recycle bin or not at all. What cannot go there would be deleted for good by every simpler way Windows has, and
 /// without a word when it is told not to ask. This one says for each file beforehand which it is going to be, and can be
-/// stopped. Chromium does it the same way, but it is only half of it: a file that is too large for the bin is announced
+/// stopped. Electron does it the same way, but it is only half of it: a file that is too large for the bin is announced
 /// as going there, and then it is gone. So its room is looked up first.
 /// </summary>
 internal static class RecycleBin
@@ -59,7 +59,7 @@ internal static class RecycleBin
         // All of it together: to make room for the last ones, Windows would throw out the first ones again.
         var size = paths.Sum(path => new FileInfo(path).Length);
         if (paths.Count > 0 && RoomFor(paths[0]) is { } room && size > room)
-            throw new IOException("It is more than the recycle bin has room for. Take less at once, or use Open folder to delete it yourself.");
+            throw new IOException("The recycle bin has no room for that much. Use Open folder to delete it yourself.");
 
         var operation = (IFileOperation)new FileOperation();
         try
@@ -74,7 +74,9 @@ internal static class RecycleBin
 
             var result = operation.PerformOperations();
             if (guard.HasLost)
-                throw new IOException("Windows has deleted a file for good instead of moving it to the recycle bin. Nothing else was touched after that.");
+                throw new IOException("Windows has deleted a file for good instead of moving it there. Nothing was touched after that.");
+            if (guard.HasFailed)
+                throw new IOException("A file could not be moved. Another program may have it open.");
             if (guard.HasStopped)
                 throw new IOException(NotTaken);
             Marshal.ThrowExceptionForHR(result);
@@ -119,7 +121,7 @@ internal static class RecycleBin
         }
 
         // Never set, so it is what Windows takes by itself: a twentieth of the drive, and more of a small one.
-        return room * 1_048_576 ?? new DriveInfo(Text(root)).TotalSize / 20;
+        return room * 1_048_576 ?? (GetDiskFreeSpaceEx(Text(root), out _, out var size, out _) ? size / 20 : null);
 
         static long? Megabytes(string key)
         {
@@ -137,6 +139,10 @@ internal static class RecycleBin
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetVolumeNameForVolumeMountPoint(string root, [Out] char[] name, int length);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetDiskFreeSpaceEx(string root, out long freeForUs, out long size, out long free);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
     private static extern void SHCreateItemFromParsingName(string path, nint context, in Guid kind, [MarshalAs(UnmanagedType.Interface)] out IShellItem item);
@@ -206,6 +212,9 @@ internal static class RecycleBin
         /// <summary>It is gone and not in the bin, for a reason nobody has thought of here. One is enough.</summary>
         public bool HasLost { get; private set; }
 
+        /// <summary>Somebody has opened it just now. The shell would go on with the next, and take the text from its audio.</summary>
+        public bool HasFailed { get; private set; }
+
         public int PreDeleteItem(uint flags, nint item)
         {
             const uint goesToTheBin = 0x80; // TSF_DELETE_RECYCLE_IF_POSSIBLE
@@ -226,8 +235,9 @@ internal static class RecycleBin
         public int PostCopyItem(uint flags, nint item, nint folder, nint newName, int result, nint created) => Go;
         public int PostDeleteItem(uint flags, nint item, int result, nint created)
         {
+            HasFailed |= result < 0 && !HasStopped;
             HasLost |= result >= 0 && created == 0;
-            return HasLost ? Stop : Go;
+            return HasFailed || HasLost ? Stop : Go;
         }
 
         public int PreNewItem(uint flags, nint folder, nint newName) => Go;

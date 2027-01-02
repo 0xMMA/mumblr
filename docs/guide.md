@@ -174,13 +174,14 @@ the same computer: in a folder that is synced, leave a recording alone that is r
 Nothing goes away by itself, and ten minutes of audio are 19 MB. Under **Recordings**, **Delete** gets rid of the one you
 have clicked. **Tidy up** does it with more at once, in this folder:
 
-- **Older than a week** is everything that has not been used for that long. A recording whose text is missing stays, unless
-  you have marked it as done: it may be all there is of what you said.
+- **Older than a week** is everything nothing was recorded into or written on for that long. A recording whose text is
+  missing stays, unless you have marked it as done: it may be all there is of what you said.
 - **Everything** takes those along, and says how many they are.
 
 Audio, text and page of a recording go together, and so do empty files from windows nobody said anything in. Three
 things stay: what is open in a window, a page you only typed on, because it is not in the list, and every file that is not
-mumblr's own. A recording that another program is playing stays as well, all of it.
+mumblr's own. A page you typed on stays as well when nothing was heard in the audio beside it. What another program is
+playing is left alone, all of it.
 
 It all goes to the recycle bin, and you can get it back from there. If that does not work, because the folder is on a
 network drive, the recycle bin is switched off or it is more than there is room for, mumblr says so and deletes nothing.

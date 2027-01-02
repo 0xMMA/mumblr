@@ -67,9 +67,16 @@ public sealed partial record StoredDictation
         if (files.Count == 0)
             return null;
 
+        // With no word heard, what is on the page was typed. It stays then, also beside audio that goes: the list shows
+        // nothing of it.
         var recording = Recording.Read(markdownPath, ours: markdownPath);
-        if (recording is null && files.Any(file => file.FullName == new FileInfo(markdownPath).FullName && file.Length > 0))
-            return null;
+        if (recording is not { HasText: true } && files.Find(file => file.FullName == new FileInfo(markdownPath).FullName) is { Length: > 0 } typed)
+        {
+            if (recording is null)
+                return null;
+
+            files.Remove(typed);
+        }
 
         return new StoredDictation
         {
@@ -85,8 +92,8 @@ public sealed partial record StoredDictation
     private static List<FileInfo> Present(params string[] paths) => [.. paths.Select(path => new FileInfo(path)).Where(file => file.Exists)];
 
     /// <summary>
-    /// All of a dictation or nothing of it: one that a window has taken in the meantime, or that a player has open,
-    /// stays as it is.
+    /// All of a dictation or nothing of it: one that a window has taken, that a player has open or that somebody has used
+    /// since it was looked at stays as it is.
     /// </summary>
     /// <param name="recycle">Gets every file at once, so that it can be taken back at once.</param>
     /// <returns>The ones that are still there.</returns>
@@ -104,7 +111,9 @@ public sealed partial record StoredDictation
                 claims.Add(claim);
 
                 // As it is now, and only if it still is what somebody has said may go.
-                if (Read(stored.MarkdownPath) is { } now && now.IsEmpty == stored.IsEmpty && now.Files.All(IsFree))
+                if (Read(stored.MarkdownPath) is { } now
+                    && (now.IsEmpty, now.IsMissingText, now.LastUsed) == (stored.IsEmpty, stored.IsMissingText, stored.LastUsed)
+                    && now.Files.All(IsFree))
                     files.AddRange(now.Files);
             }
 
@@ -116,8 +125,11 @@ public sealed partial record StoredDictation
             claims.ForEach(claim => claim.Dispose());
         }
 
-        return [.. which.Where(stored => stored.Files.Any(File.Exists))];
+        return StillThere(which);
     }
+
+    public static IReadOnlyList<StoredDictation> StillThere(IReadOnlyList<StoredDictation> which) =>
+        [.. which.Where(stored => stored.Files.Any(File.Exists))];
 
     private static bool IsFree(string path)
     {

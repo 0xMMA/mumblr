@@ -60,7 +60,7 @@ public sealed partial class RecordingsViewModel : ObservableObject
             noticeExpiry.Restart();
     }
 
-    public string Footer => Notice.Length > 0 ? Notice : Summary;
+    public string Footer => IsPuttingAway ? "Moving to the recycle bin" : Notice.Length > 0 ? Notice : Summary;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Footer))]
@@ -76,8 +76,13 @@ public sealed partial class RecordingsViewModel : ObservableObject
     /// <summary>Set by the window.</summary>
     public bool IsOnShow { get; set; }
 
-    /// <summary>What the folder looks like now. Asked for again in the meantime, it looks once more.</summary>
-    public Task RefreshAsync()
+    /// <summary>
+    /// What the folder looks like now. Asked for again in the meantime, it looks once more. Not while recordings are being
+    /// put away: they are held for that, and would be listed as open in another window.
+    /// </summary>
+    public Task RefreshAsync() => IsPuttingAway ? Task.CompletedTask : ReadAgainAsync();
+
+    private Task ReadAgainAsync()
     {
         refreshAgain = true;
         return refreshing.IsCompleted ? refreshing = ReadAsync() : refreshing;

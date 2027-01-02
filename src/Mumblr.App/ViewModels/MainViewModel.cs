@@ -1075,10 +1075,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void InstallUpdate()
     {
         // It is paid for, and the restart would throw it away. What is only missing can be fetched afterwards too.
-        if (IsTranscribingAgain || IsFetching)
+        if (WhatAnUpdateWaitsFor is { } reason)
         {
             UpdateActivity = UpdateActivity.None;
-            WarnAboutCommand(WaitForTheText);
+            WarnAboutCommand(reason);
             return;
         }
 
