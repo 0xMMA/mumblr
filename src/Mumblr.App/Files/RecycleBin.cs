@@ -15,6 +15,8 @@ namespace Mumblr.App.Files;
 /// </summary>
 internal static class RecycleBin
 {
+    internal static readonly List<string> Told = [];
+
     /// <summary>Throws when it has stopped, and then some may have gone. Whoever calls looks at what is still there.</summary>
     public static void Move(IReadOnlyList<string> paths)
     {
@@ -138,6 +140,7 @@ internal static class RecycleBin
         public int PreDeleteItem(uint flags, nint item)
         {
             const uint goesToTheBin = 0x80; // TSF_DELETE_RECYCLE_IF_POSSIBLE
+            Told.Add($"before {flags:x}");
             if ((flags & goesToTheBin) != 0)
                 return Go;
 
@@ -153,7 +156,12 @@ internal static class RecycleBin
         public int PostMoveItem(uint flags, nint item, nint folder, nint newName, int result, nint created) => Go;
         public int PreCopyItem(uint flags, nint item, nint folder, nint newName) => Go;
         public int PostCopyItem(uint flags, nint item, nint folder, nint newName, int result, nint created) => Go;
-        public int PostDeleteItem(uint flags, nint item, int result, nint created) => Go;
+        public int PostDeleteItem(uint flags, nint item, int result, nint created)
+        {
+            Told.Add($"after {flags:x} result {result:x} created {created != 0}");
+            return Go;
+        }
+
         public int PreNewItem(uint flags, nint folder, nint newName) => Go;
         public int PostNewItem(uint flags, nint folder, nint newName, nint template, uint attributes, int result, nint created) => Go;
         public int UpdateProgress(uint total, uint soFar) => Go;

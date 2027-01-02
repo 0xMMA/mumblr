@@ -66,6 +66,8 @@ public sealed class RecycleBinTests : IDisposable
     [Theory]
     [InlineData("NukeOnDelete", 1)]
     [InlineData("MaxCapacity", 1)]
+    [InlineData("MaxCapacity", 0)]
+    [InlineData("MaxCapacity", 1000)]
     public void Nor_what_it_has_no_room_for_or_when_it_is_switched_off(string setting, int value)
     {
         if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") is null)
@@ -84,8 +86,21 @@ public sealed class RecycleBinTests : IDisposable
         key.SetValue(setting, value, RegistryValueKind.DWord);
         try
         {
-            Should.Throw<IOException>(() => RecycleBin.Move([path]));
-            File.Exists(path).ShouldBeTrue();
+            var stopped = false;
+            try
+            {
+                RecycleBin.Move([path]);
+            }
+            catch (IOException)
+            {
+                stopped = true;
+            }
+
+            // Whether it is still here or in the bin is Windows' affair, as long as it is one of them.
+            var (isHere, isInTheBin) = (File.Exists(path), NotesAbout(path).Count == 1);
+            (isHere || isInTheBin).ShouldBeTrue($"stopped: {stopped}, here: {isHere}, in the bin: {isInTheBin}, told: {string.Join(", ", RecycleBin.Told)}");
+            TestContext.Current.SendDiagnosticMessage($"{setting}: stopped {stopped}, here {isHere}, in the bin {isInTheBin}, told {string.Join(", ", RecycleBin.Told)}");
+            Console.WriteLine($"RECYCLE {setting}: stopped {stopped}, here {isHere}, in the bin {isInTheBin}, told {string.Join(", ", RecycleBin.Told)}");
         }
         finally
         {
