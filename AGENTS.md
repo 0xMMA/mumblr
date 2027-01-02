@@ -206,7 +206,9 @@ lines verbatim.
   of them. A stretch is crossed out after its text is on the disk, never before.
 - **Windows deletes for good what the recycle bin does not take,** and asks nobody when it is told not to ask. `RecycleBin`
   goes through `IFileOperation`, which says for every file beforehand where it is going, and stops it. `SHFileOperation`
-  and what .NET has on top of it do not. Only the CI on Windows runs the real one (`RecycleBinTests`).
+  and what .NET has on top of it do not. But a file that is too large for the bin is announced as going there and is gone
+  afterwards, so its room is read from the registry first. Measured, and written down nowhere. Only the CI on Windows
+  runs the real one (`RecycleBinTests`).
 - **What belongs to a dictation goes together or not at all** (`StoredDictation.PutAway`). Without its `.raw.md` a `.wav` is
   a recording whose text is missing, and is offered for transcribing again.
 - **A dictation that is open is held by a named mutex** (`DictationClaim`), not by a file: that would outlive a crash.

@@ -1,17 +1,20 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
+using Microsoft.Win32;
 
 namespace Mumblr.App.Files;
 
 /// <summary>
-/// To the recycle bin or not at all. What cannot go there - on a network drive, or when it is too large for it - would
-/// be deleted for good by every simpler way Windows has, and without a word when it is told not to ask. This one says
-/// for each file beforehand which it is going to be, and can be stopped. Chromium does it the same way.
+/// To the recycle bin or not at all. What cannot go there would be deleted for good by every simpler way Windows has, and
+/// without a word when it is told not to ask. This one says for each file beforehand which it is going to be, and can be
+/// stopped. Chromium does it the same way, but it is only half of it: a file that is too large for the bin is announced
+/// as going there, and then it is gone. So its room is looked up first.
 /// </summary>
 internal static class RecycleBin
 {
@@ -48,6 +51,11 @@ internal static class RecycleBin
         const uint toTheBin = 0x00080000; // FOFX_RECYCLEONDELETE
         const uint canBeUndone = 0x20000000; // FOFX_ADDUNDORECORD
 
+        // All of it together: to make room for the last ones, Windows would throw out the first ones again.
+        var size = paths.Sum(path => new FileInfo(path).Length);
+        if (paths.Count > 0 && RoomFor(paths[0]) is { } room && size > room)
+            throw new IOException("It is more than the recycle bin has room for. Take less at once, or use Open folder to delete it yourself.");
+
         var operation = (IFileOperation)new FileOperation();
         try
         {
@@ -60,6 +68,8 @@ internal static class RecycleBin
             }
 
             var result = operation.PerformOperations();
+            if (guard.HasLost)
+                throw new IOException("Windows has deleted a file for good instead of moving it to the recycle bin. Nothing else was touched after that.");
             if (guard.HasStopped)
                 throw new IOException("The recycle bin does not take it. Use Open folder to delete it yourself.");
             Marshal.ThrowExceptionForHR(result);
@@ -69,6 +79,51 @@ internal static class RecycleBin
             Marshal.FinalReleaseComObject(operation);
         }
     }
+
+    /// <summary>
+    /// In bytes, for everything in the folder of this file. Null when it is on no drive of this computer, and then there is
+    /// no bin either. Nobody can be asked for it, so it is read where Explorer keeps what is set in the properties of the bin.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    private static long? RoomFor(string path)
+    {
+        var root = new char[1024];
+        var volume = new char[60];
+        if (!GetVolumePathName(Path.GetFullPath(path), root, root.Length) || !GetVolumeNameForVolumeMountPoint(Text(root), volume, volume.Length))
+            return null;
+
+        const string bins = @"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket";
+        var id = Text(volume)[@"\\?\Volume".Length..].TrimEnd('\\');
+        long? room = Megabytes($@"{bins}\Volume\{id}");
+
+        // Documents that were moved to another drive have a bin of their own. Whose folder this is does not matter: the
+        // smallest is right for all of them.
+        using (var folders = Registry.CurrentUser.OpenSubKey($@"{bins}\KnownFolder"))
+        {
+            foreach (var folder in folders?.GetSubKeyNames() ?? [])
+                if (Megabytes($@"{bins}\KnownFolder\{folder}") is { } its)
+                    room = Math.Min(room ?? long.MaxValue, its);
+        }
+
+        // Never set, so it is what Windows takes by itself: a twentieth of the drive, and more of a small one.
+        return room * 1_048_576 ?? new DriveInfo(Text(root)).TotalSize / 20;
+
+        static long? Megabytes(string key)
+        {
+            using var bin = Registry.CurrentUser.OpenSubKey(key);
+            return bin?.GetValue("MaxCapacity") is int and not 0 and var value ? (uint)value : null;
+        }
+
+        static string Text(char[] buffer) => new(buffer, 0, Array.IndexOf(buffer, '\0'));
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetVolumePathName(string path, [Out] char[] root, int length);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetVolumeNameForVolumeMountPoint(string root, [Out] char[] name, int length);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
     private static extern void SHCreateItemFromParsingName(string path, nint context, in Guid kind, [MarshalAs(UnmanagedType.Interface)] out IShellItem item);
@@ -135,6 +190,9 @@ internal static class RecycleBin
 
         public bool HasStopped { get; private set; }
 
+        /// <summary>It is gone and not in the bin, for a reason nobody has thought of here. One is enough.</summary>
+        public bool HasLost { get; private set; }
+
         public int PreDeleteItem(uint flags, nint item)
         {
             const uint goesToTheBin = 0x80; // TSF_DELETE_RECYCLE_IF_POSSIBLE
@@ -153,7 +211,12 @@ internal static class RecycleBin
         public int PostMoveItem(uint flags, nint item, nint folder, nint newName, int result, nint created) => Go;
         public int PreCopyItem(uint flags, nint item, nint folder, nint newName) => Go;
         public int PostCopyItem(uint flags, nint item, nint folder, nint newName, int result, nint created) => Go;
-        public int PostDeleteItem(uint flags, nint item, int result, nint created) => Go;
+        public int PostDeleteItem(uint flags, nint item, int result, nint created)
+        {
+            HasLost |= result >= 0 && created == 0;
+            return HasLost ? Stop : Go;
+        }
+
         public int PreNewItem(uint flags, nint folder, nint newName) => Go;
         public int PostNewItem(uint flags, nint folder, nint newName, nint template, uint attributes, int result, nint created) => Go;
         public int UpdateProgress(uint total, uint soFar) => Go;

@@ -182,9 +182,9 @@ Audio, text and page of a recording go together, and so do empty files from wind
 things stay: what is open in a window, a page you only typed on, because it is not in the list, and every file that is not
 mumblr's own. A recording that another program is playing stays as well, all of it.
 
-It all goes to the recycle bin, and you can get it back from there. If a file cannot go there, because the folder is on a
-network drive or the file is too large for it, mumblr stops and deletes nothing for good. **Open folder** takes you to
-where you can do it yourself.
+It all goes to the recycle bin, and you can get it back from there. If that does not work, because the folder is on a
+network drive, the recycle bin is switched off or it is more than there is room for, mumblr says so and deletes nothing.
+**Open folder** takes you to where you can do it yourself.
 
 ## Editing with Claude
 

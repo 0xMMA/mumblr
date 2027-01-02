@@ -62,10 +62,14 @@ public sealed class RecycleBinTests : IDisposable
         File.Exists(path).ShouldBeTrue();
     }
 
-    /// <summary>It changes a setting of whoever runs it, so only on a runner.</summary>
+    /// <summary>
+    /// What is set for the bin of a drive, and what a company sets for all of them. Changes that for whoever runs it, so
+    /// only on a runner.
+    /// </summary>
     [Theory]
     [InlineData("NukeOnDelete", 1)]
-    [InlineData("MaxCapacity", 1)]
+    [InlineData("MaxCapacity", 4)]
+    [InlineData("NoRecycleFiles", 1)]
     public void Nor_what_it_has_no_room_for_or_when_it_is_switched_off(string setting, int value)
     {
         if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") is null)
@@ -74,18 +78,22 @@ public sealed class RecycleBinTests : IDisposable
             return;
         }
 
-        var path = Write("dictated-20261231-100000.wav");
-        File.WriteAllBytes(path, new byte[5_000_000]);
+        // Each of them would fit, and both together do not.
+        string[] paths = [Write("dictated-20261231-100000.wav"), Write("dictated-20261231-110000.wav")];
+        foreach (var path in paths)
+            File.WriteAllBytes(path, new byte[3_000_000]);
+
         var volume = new char[60];
-        GetVolumeNameForVolumeMountPoint(Path.GetPathRoot(path)!, volume, volume.Length).ShouldBeTrue();
-        var id = new string(volume).Split('{', '}')[1];
-        using var key = Registry.CurrentUser.CreateSubKey($@"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{{{id}}}");
+        GetVolumeNameForVolumeMountPoint(Path.GetPathRoot(folder)!, volume, volume.Length).ShouldBeTrue();
+        const string windows = @"Software\Microsoft\Windows\CurrentVersion";
+        using var key = Registry.CurrentUser.CreateSubKey(
+            setting == "NoRecycleFiles" ? $@"{windows}\Policies\Explorer" : $@"{windows}\Explorer\BitBucket\Volume\{{{new string(volume).Split('{', '}')[1]}}}");
         var before = key.GetValue(setting);
         key.SetValue(setting, value, RegistryValueKind.DWord);
         try
         {
-            Should.Throw<IOException>(() => RecycleBin.Move([path]));
-            File.Exists(path).ShouldBeTrue();
+            Should.Throw<IOException>(() => RecycleBin.Move(paths));
+            paths.ShouldAllBe(path => File.Exists(path));
         }
         finally
         {
@@ -97,7 +105,6 @@ public sealed class RecycleBinTests : IDisposable
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetVolumeNameForVolumeMountPoint(string root, [Out] char[] name, int length);
 
     [Fact]

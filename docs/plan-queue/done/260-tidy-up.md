@@ -30,8 +30,10 @@ the list of recordings there should be a way to get rid of one, of everything ol
   recycle bin again.
 
 ## Log
-- The recycle bin is not a place every file can go to. On a network drive or when it is too large, Windows deletes for
-  good, and every simple way to ask for the bin hides that. The one that is used stops instead.
+- The recycle bin is not a place every file can go to. On a network drive or when the bin is switched off, Windows
+  deletes for good, and every simple way to ask for the bin hides that. The one that is used stops instead.
+- It does not when the file is too large for the bin. That one is announced as going there, and was gone in the first
+  measurement on Windows. What there is room for is looked up beforehand now.
 - A recording goes as a whole or stays as a whole. A player that holds the `.wav` would otherwise have left a recording
   that is listed as without text.
 - After **Delete** nothing is selected: the next one moves up under the pointer, and a double click would take it too.
