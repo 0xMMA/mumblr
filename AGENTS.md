@@ -210,7 +210,8 @@ lines verbatim.
   afterwards, so its room is read from the registry first. Measured, and written down nowhere. Only the CI on Windows
   runs the real one (`RecycleBinTests`).
 - **What belongs to a dictation goes together or not at all** (`StoredDictation.PutAway`). Without its `.raw.md` a `.wav` is
-  a recording whose text is missing, and is offered for transcribing again.
+  a recording whose text is missing, and is offered for transcribing again. Only a page with something typed on it stays
+  behind when no word was heard: it is in no list, so nobody could know that it goes.
 - **A dictation that is open is held by a named mutex** (`DictationClaim`), not by a file: that would outlive a crash.
   Another computer on the same share does not see it.
 - **The window holds its `.wav` open from the first take on.** Letting go of it between two takes looks like the fix for

@@ -74,7 +74,7 @@ internal static class RecycleBin
 
             var result = operation.PerformOperations();
             if (guard.HasLost)
-                throw new IOException("Windows has deleted a file for good instead of moving it there. Nothing was touched after that.");
+                throw new IOException("Windows has deleted a file for good instead of moving it to the recycle bin. Nothing was touched after that.");
             if (guard.HasFailed)
                 throw new IOException("A file could not be moved. Another program may have it open.");
             if (guard.HasStopped)

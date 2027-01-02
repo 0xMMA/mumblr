@@ -1197,6 +1197,82 @@ public sealed class RecordingsTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task Whoever_types_on_the_page_again_is_not_taken_away_from_it()
+    {
+        Record("20261231-100000", "Geht.");
+        var list = await TidyListAsync();
+        var listWindow = window.ShowRecordings()!;
+        await SettleAsync();
+        list.Selected = list.Rows[0];
+        var page = window.GetVisualDescendants().OfType<AvaloniaEdit.Editing.TextArea>().First();
+        var recycle = list.Recycle;
+        list.Recycle = paths =>
+        {
+            Dispatcher.UIThread.Invoke(() => page.Focus());
+            recycle(paths);
+        };
+
+        var deleting = list.DeleteCommand.ExecuteAsync(list.Rows[0]);
+        for (var i = 0; i < 200 && !deleting.IsCompleted; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+            await SettleAsync();
+        }
+
+        await deleting;
+        await SettleAsync();
+        listWindow.IsVisible.ShouldBeTrue();
+        list.Rows.ShouldBeEmpty();
+        page.IsFocused.ShouldBeTrue();
+    }
+
+    [AvaloniaFact]
+    public async Task In_a_long_list_the_keyboard_keeps_its_place_too()
+    {
+        for (var i = 0; i < 60; i++)
+            Record($"20261231-10{i:00}00", $"Nummer {i}.");
+        var list = await TidyListAsync();
+        var listWindow = window.ShowRecordings()!;
+        await SettleAsync();
+        listWindow.UpdateLayout();
+        list.Selected = list.Rows[40];
+
+        await list.DeleteCommand.ExecuteAsync(list.Rows[40]);
+        await SettleAsync();
+        await SettleAsync();
+        listWindow.FocusManager!.GetFocusedElement().ShouldBeOfType<ListBoxItem>().DataContext.ShouldBeSameAs(list.Rows[40]);
+    }
+
+    [AvaloniaFact]
+    public async Task What_is_recorded_while_it_goes_is_in_the_list_afterwards()
+    {
+        Record("20261230-100000", "Geht.");
+        var list = await TidyListAsync();
+        var recycle = list.Recycle;
+        list.Recycle = paths =>
+        {
+            recycle(paths);
+
+            // After the folder was read for the last time, and before the list is let go.
+            System.ComponentModel.PropertyChangedEventHandler? late = null;
+            late = (_, e) =>
+            {
+                if (e.PropertyName != nameof(list.Summary))
+                    return;
+
+                list.PropertyChanged -= late;
+                Record("20261231-100000", "Neu.");
+                _ = list.RefreshAsync();
+            };
+            list.PropertyChanged += late;
+        };
+
+        await list.DeleteCommand.ExecuteAsync(list.Rows[0]);
+        list.Rows.ShouldHaveSingleItem().Beginning.ShouldBe("Neu.");
+        list.Footer.ShouldBe("1 recording moved to the recycle bin.");
+    }
+
+    [AvaloniaFact]
     public async Task What_comes_while_the_choice_is_open_is_counted()
     {
         Record("20261230-100000", "Eins.");

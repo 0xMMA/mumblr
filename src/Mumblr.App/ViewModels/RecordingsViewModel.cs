@@ -77,10 +77,17 @@ public sealed partial class RecordingsViewModel : ObservableObject
     public bool IsOnShow { get; set; }
 
     /// <summary>
-    /// What the folder looks like now. Asked for again in the meantime, it looks once more. Not while recordings are being
-    /// put away: they are held for that, and would be listed as open in another window.
+    /// What the folder looks like now. Asked for again in the meantime, it looks once more. While recordings are being
+    /// put away that is afterwards: they are held for that, and would be listed as open in another window.
     /// </summary>
-    public Task RefreshAsync() => IsPuttingAway ? Task.CompletedTask : ReadAgainAsync();
+    public Task RefreshAsync()
+    {
+        if (!IsPuttingAway)
+            return ReadAgainAsync();
+
+        refreshAgain = true;
+        return refreshing;
+    }
 
     private Task ReadAgainAsync()
     {
@@ -364,4 +371,8 @@ public sealed partial class RecordingRow(MainViewModel main, Recording recording
 
     /// <summary>Like the text, only in the one somebody has picked: next to Transcribe again it would be one slip away.</summary>
     public bool CanBeDeleted => IsSelected && !IsOurs && !IsWorking;
+
+    public string DeleteTooltip => HasText
+        ? "Moves its audio, its text and its page to the recycle bin"
+        : "Moves its audio to the recycle bin. If you have typed on its page, that stays.";
 }

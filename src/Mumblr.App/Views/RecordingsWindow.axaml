@@ -102,7 +102,7 @@
                                         IsVisible="{Binding CanBeDeleted}"
                                         Command="{Binding $parent[Window].((vm:RecordingsViewModel)DataContext).DeleteCommand}"
                                         CommandParameter="{Binding}"
-                                        ToolTip.Tip="Moves its audio, its text and its page to the recycle bin" />
+                                        ToolTip.Tip="{Binding DeleteTooltip}" />
                             </WrapPanel>
                         </StackPanel>
                     </DataTemplate>

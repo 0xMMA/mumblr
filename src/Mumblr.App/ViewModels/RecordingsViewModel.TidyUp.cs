@@ -187,6 +187,9 @@ public sealed partial class RecordingsViewModel
             IsPuttingAway = false;
         }
 
+        if (refreshAgain)
+            await RefreshAsync();
+
         Notice = said;
         Main.PutAwayIsOver();
     }

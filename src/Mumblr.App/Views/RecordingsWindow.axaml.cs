@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Markup.Xaml;
@@ -84,13 +85,29 @@ public partial class RecordingsWindow : Window
 
             case nameof(RecordingsViewModel.IsPuttingAway):
                 var list = this.FindControl<ListBox>("List");
-                MoveFocus(() => place is { } at && viewModel.Rows.Count > 0
-                    ? list?.ContainerFromIndex(Math.Min(at, viewModel.Rows.Count - 1))
-                    : this.FindControl<Control>("TidyUp"));
+                MoveFocus(() =>
+                {
+                    if (place is not { } was || viewModel.Rows.Count == 0)
+                        return this.FindControl<Control>("TidyUp");
+
+                    // In a long list only what can be seen is there.
+                    var next = Math.Min(was, viewModel.Rows.Count - 1);
+                    list?.ScrollIntoView(next);
+                    return list?.ContainerFromIndex(next);
+                });
                 break;
         }
     }
 
-    private void MoveFocus(Func<Control?> to) =>
-        Dispatcher.UIThread.Post(() => to()?.Focus(isByKeyboard ? NavigationMethod.Tab : NavigationMethod.Unspecified), DispatcherPriority.Background);
+    /// <summary>
+    /// Only if it is still here. There is one focus for all windows, and whoever has gone back to the page in the meantime
+    /// and types there would be typing into nothing.
+    /// </summary>
+    private void MoveFocus(Func<Control?> to) => Dispatcher.UIThread.Post(
+        () =>
+        {
+            if (FocusManager?.GetFocusedElement() is not Visual has || GetTopLevel(has) == this)
+                to()?.Focus(isByKeyboard ? NavigationMethod.Tab : NavigationMethod.Unspecified);
+        },
+        DispatcherPriority.Background);
 }
